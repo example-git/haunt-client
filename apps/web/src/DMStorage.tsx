@@ -69,7 +69,7 @@ export function PurgeDMUploads({
     <Modal title="Purge old DM uploads" onClose={onClose}>
       <div className="form">
         <p>
-          Remove your older image uploads across all DMs on{" "}
+          Remove your older file uploads across all DMs on{" "}
           {instance.account.instance.name}. Other participants will lose access
           to those server copies. Cached copies and backups may remain.
         </p>
@@ -192,7 +192,7 @@ export function DMInfo({
         .sync(conversation)
         .then(() => {
           if (active) {
-            setSecurity("New messages and images are end-to-end encrypted.");
+            setSecurity("New messages and attachments are end-to-end encrypted.");
             void instance.syncHistory(conversation);
           }
         })

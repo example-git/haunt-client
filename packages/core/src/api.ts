@@ -188,12 +188,12 @@ export function friendlyError(error: unknown): string {
       "The server's speech provider failed. Check its configuration and voice ID.",
     tts_provider_busy: "The speech provider is busy. Try again shortly.",
     dm_storage_full:
-      "DM image storage is full for your account or this server. Purge older uploads or ask the administrator to increase the limit.",
+      "DM attachment storage is full for your account or this server. Purge older uploads or ask the administrator to increase the limit.",
     dm_message_storage_full:
       "This server's DM message storage is full. Ask its administrator to increase the limit or adjust DM retention.",
     dm_transfer_limit:
-      "The daily DM image transfer allowance has been reached. It resets at midnight UTC.",
-    dm_images_disabled: "This server has disabled DM image uploads.",
+      "The daily DM attachment transfer allowance has been reached. It resets at midnight UTC.",
+    dm_images_disabled: "This server has disabled DM attachment uploads.",
     dm_encryption_required:
       "This DM requires end-to-end encryption. Update your client and reconnect.",
     dm_epoch_changed: "DM devices changed while sending. Retry the message.",

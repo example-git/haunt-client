@@ -98,6 +98,10 @@ export function AIChannelSettings({
                   model: draft.model,
                   name: draft.name,
                   instructions: draft.instructions,
+                  ...(multiple &&
+                    draft.shared_instructions != null && {
+                      shared_instructions: draft.shared_instructions,
+                    }),
                   max_bytes: draft.max_bytes,
                   ...(runtimeSettings && {
                     timezone: draft.timezone?.trim() ?? "",
@@ -179,6 +183,26 @@ export function AIChannelSettings({
           </label>
           {multiple ? (
             <>
+              {draft.shared_instructions != null && (
+                <label>
+                  General instructions for all personalities
+                  <textarea
+                    rows={5}
+                    maxLength={32768}
+                    value={draft.shared_instructions}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        shared_instructions: e.target.value,
+                      })
+                    }
+                  />
+                  <small>
+                    Applies to replies and consultations. Each personality also
+                    receives its own instructions.
+                  </small>
+                </label>
+              )}
               <label className="checkbox">
                 <input
                   type="checkbox"

@@ -375,7 +375,7 @@ export class MLSClient implements DMEncryption {
           image.conversation !== message.conversation_id ||
           image.author !== this.instance.account.login.user.id
         )
-          throw Error("Encrypted image key is missing on this device");
+          throw Error("Encrypted attachment key is missing on this device");
         images.push(image);
       }
       const payload: PlainPayload = {
@@ -550,23 +550,6 @@ export class MLSClient implements DMEncryption {
       (p.edit ? p.edit !== m.id : p.request !== m.request_id)
     )
       throw Error("Encrypted message context mismatch");
-    for (const i of p.images) {
-      if (
-        i.conversation !== m.conversation_id ||
-        i.author !== m.author_id ||
-        typeof i.key !== "string" ||
-        un64(i.key).length !== 32 ||
-        typeof i.token !== "string" ||
-        i.token.length > 64 ||
-        !["image/webp", "image/jpeg"].includes(i.type) ||
-        typeof i.name !== "string" ||
-        i.name.length > 128 ||
-        !Number.isSafeInteger(i.bytes) ||
-        i.bytes < 1 ||
-        i.bytes > 20 * 1024 * 1024
-      )
-        throw Error("Invalid encrypted image metadata");
-    }
   }
   async prepareImage(conversation: string, file: Blob, filename: string) {
     return encryptImage(this.instance, conversation, file, filename);

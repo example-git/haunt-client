@@ -382,7 +382,7 @@ export function attachmentMedia(
             (await instance.dmEncryption?.imageMetadata(id))
           ) {
             if (!instance.dmEncryption)
-              throw Error("Encrypted image support is unavailable");
+              throw Error("Encrypted attachment support is unavailable");
             return instance.dmEncryption.image(id, blob);
           }
           return blob;

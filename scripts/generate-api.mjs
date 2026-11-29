@@ -19,6 +19,11 @@ const protocol = JSON.parse(
 const document = JSON.parse(await fs.readFile(source, "utf8"));
 const schema = await generateApi(document);
 const definitions = document["x-haunt-role-permissions"];
+const textAttachments =
+  "// Generated from the server text attachment policy. Do not edit.\n" +
+  "export const textAttachments = " +
+  JSON.stringify(document["x-haunt-text-attachments"], null, 2) +
+  " as const;\n";
 const permissions =
   "// Generated from the server role permission catalog. Do not edit.\n" +
   `export const legacyChannelMask = ${document["x-haunt-legacy-override-mask"]};\n` +
@@ -46,6 +51,13 @@ const wire =
   " as const;\n";
 for (const [url, content] of [
   [target, schema],
+  [
+    new URL(
+      "../packages/core/src/generated/text-attachments.ts",
+      import.meta.url,
+    ),
+    textAttachments,
+  ],
   [
     new URL("../packages/core/src/generated/permissions.ts", import.meta.url),
     permissions,

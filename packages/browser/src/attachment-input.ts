@@ -1,7 +1,24 @@
-import { friendlyError, type InstanceClient, type Schemas } from "@haunt/core";
+import {
+  friendlyError,
+  textAttachmentName,
+  textAttachmentLimit,
+  textAttachments,
+  type InstanceClient,
+  type Schemas,
+} from "@haunt/core";
 
 export const ATTACHMENT_TYPES =
   "image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm";
+export function attachmentPickerTypes(instance: InstanceClient, dm: boolean) {
+  const media = dm
+    ? ATTACHMENT_TYPES.split(",")
+        .filter((t) => t.startsWith("image/"))
+        .join(",")
+    : ATTACHMENT_TYPES;
+  return instance.account.instance.capabilities?.includes("attachments.text.v1")
+    ? [media, ...textAttachments.extensions].join(",")
+    : media;
+}
 const extensions: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -62,32 +79,55 @@ export class AttachmentDraft {
   add = (files: File[]) => {
     if (this.locked || this.controller.signal.aborted) return;
     const errors: string[] = [];
-    const dm=this.instance.isDM(this.conversation);
-    if(dm&&!this.instance.account.instance.limits.dm?.images_enabled){this.changed("This server has disabled DM image uploads.");return;}
-    if (!files.length) errors.push("Drop image or video files, not folders.");
+    const dm = this.instance.isDM(this.conversation);
+    if (dm && !this.instance.account.instance.limits.dm?.images_enabled) {
+      this.changed("This server has disabled DM attachments.");
+      return;
+    }
+    if (!files.length) errors.push("Choose individual files to attach.");
     for (let file of files) {
       if (this.entries.length >= 8) {
         errors.push("A message can have up to 8 attachments.");
         break;
       }
-      const type =
-        !file.type || file.type === "application/octet-stream"
+      const text = textAttachmentName(file.name);
+      const type = text
+        ? "text/plain"
+        : !file.type || file.type === "application/octet-stream"
           ? extensions[file.name.split(".").pop()?.toLowerCase() ?? ""]
           : file.type;
-      const limit = dm ? (type?.startsWith("image/") ? 20*1024*1024 : 0) : type?.startsWith("image/")
-        ? this.instance.account.instance.limits.image_max_bytes
-        : type?.startsWith("video/")
-          ? this.instance.account.instance.limits.video_max_bytes
-          : 0;
-      if (!type || !ATTACHMENT_TYPES.split(",").includes(type) || (dm&&!type.startsWith("image/"))) {
+      const limit = text
+        ? textAttachmentLimit(
+            dm
+              ? this.instance.account.instance.limits.dm?.image_max_bytes
+              : undefined,
+          )
+        : dm
+          ? type?.startsWith("image/")
+            ? 20 * 1024 * 1024
+            : 0
+          : type?.startsWith("image/")
+            ? this.instance.account.instance.limits.image_max_bytes
+            : type?.startsWith("video/")
+              ? this.instance.account.instance.limits.video_max_bytes
+              : 0;
+      if (
+        !type ||
+        (text
+          ? !this.instance.account.instance.capabilities?.includes(
+              "attachments.text.v1",
+            )
+          : !ATTACHMENT_TYPES.split(",").includes(type) ||
+            (dm && !type.startsWith("image/")))
+      ) {
         errors.push(
-          `${file.name}: ${dm?"DMs support PNG, JPEG, GIF or WebP images only":"choose a PNG, JPEG, GIF, WebP, MP4 or WebM file"}.`,
+          `${file.name}: unsupported file type for this conversation.`,
         );
         continue;
       }
       if (!file.size || file.size > limit) {
         errors.push(
-          `${file.name}: ${file.size ? `exceeds this server’s ${Math.round(limit / 1048576)} MiB limit` : "file is empty"}.`,
+          `${file.name}: ${file.size ? `exceeds the ${limit.toLocaleString()}-byte limit` : "file is empty"}.`,
         );
         continue;
       }

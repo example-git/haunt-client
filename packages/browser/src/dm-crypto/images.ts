@@ -1,5 +1,11 @@
 import { dmStorageChanged } from "../dm-storage";
-import type { InstanceClient, Schemas } from "@haunt/core";
+import {
+  textAttachmentLimit,
+  textAttachmentName,
+  validateTextAttachment,
+  type InstanceClient,
+  type Schemas,
+} from "@haunt/core";
 import { cryptoDB, type SecretImage } from "./storage";
 import { un64, bytes64, utf8 } from "./engine";
 const maxSource = 20 * 1024 * 1024;
@@ -137,8 +143,27 @@ export async function encryptImage(
 ) {
   const policy = instance.account.instance.limits.dm;
   if (!policy?.images_enabled)
-    throw Error("This server has disabled DM image uploads");
-  const normalized = await compress(file, policy.image_max_bytes);
+    throw Error("This server has disabled DM attachments");
+  const text = textAttachmentName(filename);
+  let normalized: Blob;
+  if (text) {
+    if (
+      !instance.account.instance.capabilities?.includes("attachments.text.v1")
+    )
+      throw Error("This server does not support text attachments yet.");
+    if (
+      new TextEncoder().encode(filename).length > 128 ||
+      /[\x00-\x1f\x7f/\\:]/u.test(filename)
+    )
+      throw Error("Choose a plain filename up to 128 UTF-8 bytes long.");
+    if (file.size > textAttachmentLimit(policy.image_max_bytes))
+      throw Error("Text file exceeds the encrypted attachment limit.");
+    const bytes = await file.arrayBuffer();
+    validateTextAttachment(new Uint8Array(bytes));
+    normalized = new Blob([bytes], { type: "text/plain" });
+  } else {
+    normalized = await compress(file, policy.image_max_bytes);
+  }
   const key = crypto.getRandomValues(new Uint8Array(32)),
     nonce = crypto.getRandomValues(new Uint8Array(12));
   const secret: SecretImage = {
@@ -148,12 +173,13 @@ export async function encryptImage(
     token: crypto.randomUUID(),
     key: bytes64(key),
     type: normalized.type,
-    name:
-      (filename
-        .replace(/[\x00-\x1f]/g, "_")
-        .replace(/\.[^.]+$/u, "")
-        .slice(0, 100) || "image") +
-      (normalized.type === "image/webp" ? ".webp" : ".jpg"),
+    name: text
+      ? filename
+      : (filename
+          .replace(/[\x00-\x1f]/g, "_")
+          .replace(/\.[^.]+$/u, "")
+          .slice(0, 100) || "image") +
+        (normalized.type === "image/webp" ? ".webp" : ".jpg"),
     bytes: normalized.size,
   };
   const imported = await crypto.subtle.importKey("raw", key, "AES-GCM", false, [
@@ -190,9 +216,9 @@ export async function decryptImage(
   blob: Blob,
 ) {
   const secret = await (await cryptoDB()).get("images", [instance.scope, id]);
-  if (!secret) throw Error("The image key is unavailable on this device");
+  if (!secret) throw Error("The attachment key is unavailable on this device");
   if (blob.size !== secret.bytes + 29 || blob.size > maxSource + 29)
-    throw Error("Encrypted image length mismatch");
+    throw Error("Encrypted attachment length mismatch");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (bytes[0] !== 1) throw Error("Unsupported encrypted image format");
   const imported = await crypto.subtle.importKey(
@@ -211,6 +237,12 @@ export async function decryptImage(
     imported,
     bytes.subarray(13),
   );
+  if (secret.type === "text/plain") {
+    if (!textAttachmentName(secret.name))
+      throw Error("Unsupported text filename");
+    validateTextAttachment(new Uint8Array(clear));
+    return new Blob([clear], { type: "text/plain" });
+  }
   const info = rasterInfo(new Uint8Array(clear));
   if (
     info.type !== secret.type ||

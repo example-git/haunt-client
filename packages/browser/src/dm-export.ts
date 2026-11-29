@@ -87,7 +87,7 @@ export async function exportConversation(
   const signal = AbortSignal.timeout(300000),
     recent = Date.now() - 30 * 86400000;
   for (const m of messages) {
-    let images = "";
+    let links = "";
     for (const id of m.attachment_ids ?? []) {
       if (!/^[a-f0-9-]{36}$/i.test(id)) continue;
       let blob = await localMedia(mediaKey(instance, "attachment-image", id));
@@ -100,29 +100,42 @@ export async function exportConversation(
       }
       if (
         blob &&
-        ["image/webp", "image/jpeg", "image/png", "image/gif"].includes(
-          blob.type,
-        )
+        [
+          "image/webp",
+          "image/jpeg",
+          "image/png",
+          "image/gif",
+          "text/plain",
+        ].includes(blob.type)
       ) {
-        const path = `images/${id}.${blob.type.split("/")[1]}`;
+        const isText = blob.type === "text/plain";
+        const path = isText
+          ? `files/${id}.txt`
+          : `images/${id}.${blob.type.split("/")[1]}`;
         if (!files[path]) {
           bytes += blob.size;
           if (bytes > limit)
             throw Error(
-              "Conversation images exceed the 256 MiB local export limit",
+              "Conversation attachments exceed the 256 MiB local export limit",
             );
           files[path] = new Uint8Array(await blob.arrayBuffer());
         }
-        images += `<a href="${path}"><img loading="lazy" src="${path}" alt="Image attachment"></a>`;
+        if (isText) {
+          const filename =
+            (await instance.dmEncryption?.imageMetadata(id))?.name ||
+            "attachment.txt";
+          links += `<p><a href="${path}" download="${escapeHTML(filename)}">${escapeHTML(filename)}</a></p>`;
+        } else
+          links += `<a href="${path}"><img loading="lazy" src="${path}" alt="Image attachment"></a>`;
       } else
-        images +=
-          "<p class=missing>Image unavailable or outside the recent-image window and not cached locally.</p>";
+        links +=
+          "<p class=missing>Attachment unavailable or outside the recent-file window and not cached locally.</p>";
     }
     rows.push(
-      `<article><header><strong>${escapeHTML(author(m))}</strong> <time>${escapeHTML(m.created_at)}</time></header><p class=body>${escapeHTML(m.deleted ? "Message deleted" : m.body)}</p>${images}<small>${m.security === "encrypted" ? "Exported from an end-to-end encrypted message" : m.security === "unavailable" ? "Decryption key unavailable" : "Legacy plaintext message"}${m.edited_at ? " · edited " + escapeHTML(m.edited_at) : ""}</small></article>`,
+      `<article><header><strong>${escapeHTML(author(m))}</strong> <time>${escapeHTML(m.created_at)}</time></header><p class=body>${escapeHTML(m.deleted ? "Message deleted" : m.body)}</p>${links}<small>${m.security === "encrypted" ? "Exported from an end-to-end encrypted message" : m.security === "unavailable" ? "Decryption key unavailable" : "Legacy plaintext message"}${m.edited_at ? " · edited " + escapeHTML(m.edited_at) : ""}</small></article>`,
     );
   }
-  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${escapeHTML(title)}</title><style>body{font:16px/1.5 system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;background:#202020;color:#eee}article{padding:1rem 0;border-bottom:1px solid #555}.body{white-space:pre-wrap;overflow-wrap:anywhere}time,small,.missing{color:#bbb}img{display:block;max-width:100%;max-height:700px;margin:1rem 0}a{color:inherit}</style><h1>${escapeHTML(title)}</h1><p>${escapeHTML(instance.account.instance.name)} (${escapeHTML(new URL(instance.origin).host)})</p><p>Readable, decrypted backup exported ${escapeHTML(new Date().toISOString())}. Includes available history, cached images and available images from the last 30 days. Keep this copy private.</p>${rows.join("")}</html>`;
+  const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${escapeHTML(title)}</title><style>body{font:16px/1.5 system-ui;max-width:900px;margin:2rem auto;padding:0 1rem;background:#202020;color:#eee}article{padding:1rem 0;border-bottom:1px solid #555}.body{white-space:pre-wrap;overflow-wrap:anywhere}time,small,.missing{color:#bbb}img{display:block;max-width:100%;max-height:700px;margin:1rem 0}a{color:inherit}</style><h1>${escapeHTML(title)}</h1><p>${escapeHTML(instance.account.instance.name)} (${escapeHTML(new URL(instance.origin).host)})</p><p>Readable, decrypted backup exported ${escapeHTML(new Date().toISOString())}. Includes available history, cached attachments and available attachments from the last 30 days. Keep this copy private.</p>${rows.join("")}</html>`;
   const encoded = strToU8(html);
   if (bytes + encoded.length > limit)
     throw Error("Conversation export exceeds the 256 MiB local export limit");

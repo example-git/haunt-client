@@ -1,12 +1,13 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { InstanceClient } from "@haunt/core";
+import { textAttachments, type InstanceClient } from "@haunt/core";
 import { mediaTask } from "./media-queue";
 
 export const maxCacheItem = 20 * 1024 * 1024;
 export const cacheable = (blob: Blob) =>
   blob.size > 0 &&
   blob.size <= maxCacheItem &&
-  /^(image\/(png|jpeg|gif|webp|avif)|application\/json)$/.test(blob.type);
+  (/^(image\/(png|jpeg|gif|webp|avif)|application\/json)$/.test(blob.type) ||
+    (blob.type === "text/plain" && blob.size <= textAttachments.max_bytes));
 export interface MediaStore {
   get(key: string): Promise<Blob | undefined>;
   put(key: string, blob: Blob): Promise<void>;

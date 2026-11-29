@@ -4440,6 +4440,7 @@ export interface AiSettings {
   provider: string;
   provider_name?: string;
   revision: number;
+  shared_instructions?: null | string;
   switch_during_reply?: null | boolean;
   timezone?: null | string;
 }
@@ -4487,6 +4488,7 @@ export interface AiSettingsInput {
   model: string;
   name: string;
   provider: string;
+  shared_instructions?: null | string;
   switch_during_reply?: null | boolean;
   timezone?: null | string;
 }

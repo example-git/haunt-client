@@ -1,5 +1,6 @@
 import type { PlainPayload, SecretImage } from "./storage";
 import { un64 } from "./engine";
+import { textAttachmentName, textAttachments } from "@haunt/core";
 export const uuid = (v: unknown): v is string =>
   typeof v === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -15,15 +16,20 @@ export function validateImage(i: SecretImage) {
     !uuid(i.author) ||
     !uuid(i.conversation) ||
     !base64(i.key, 32) ||
-    !["image/webp", "image/jpeg"].includes(i.type) ||
     typeof i.name !== "string" ||
     i.name.length > 128 ||
     /[\x00-\x1f]/.test(i.name) ||
     !Number.isSafeInteger(i.bytes) ||
     i.bytes < 1 ||
-    i.bytes > 20 * 1024 * 1024
+    (i.type === "text/plain"
+      ? !textAttachmentName(i.name) ||
+        /[/\\:\x7f]/u.test(i.name) ||
+        new TextEncoder().encode(i.name).length > 128 ||
+        i.bytes > textAttachments.max_bytes
+      : !["image/webp", "image/jpeg"].includes(i.type) ||
+        i.bytes > 20 * 1024 * 1024)
   )
-    throw Error("Invalid encrypted image metadata");
+    throw Error("Invalid encrypted attachment metadata");
 }
 export function validatePlain(p: PlainPayload) {
   if (

@@ -107,10 +107,10 @@ export async function checkSecureDM(
     await create(page, peerUser);
     await create(peer, "owner");
     await expect(page.locator(".dm-info")).toContainText(
-      "New messages and images are end-to-end encrypted.",
+      "New messages and attachments are end-to-end encrypted.",
     );
     await expect(peer.locator(".dm-info")).toContainText(
-      "New messages and images are end-to-end encrypted.",
+      "New messages and attachments are end-to-end encrypted.",
     );
     await show(page, `${label} old unencrypted message`);
     await show(peer, `${label} old unencrypted message`);
@@ -347,6 +347,31 @@ export async function checkSecureDM(
     const cipher = new Uint8Array(await download.arrayBuffer());
     assert.equal(cipher[0], 1);
     assert.notEqual(Buffer.from(cipher.slice(0, 4)).toString(), "RIFF");
+    const contents = "# Private notes\n<em>literal text</em>";
+    await page
+      .locator(".dm-workspace input[type=file]")
+      .setInputFiles({
+        name: "notes.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from(contents),
+      });
+    await expect(page.locator(".attachment-chips")).toBeVisible();
+    await send(page, `${label} encrypted document`);
+    await show(peer, `${label} encrypted document`);
+    const row = peer
+      .locator(".attachment-card")
+      .filter({ hasText: "notes.md" });
+    await expect(row.getByRole("button", { name: "Expand" })).toBeVisible();
+    await expect(row.locator("pre")).toHaveCount(0);
+    await row.getByRole("button", { name: "Expand" }).click();
+    await expect(row.locator("pre")).toHaveText(contents);
+    await expect(row.locator("em")).toHaveCount(0);
+    const getFile = peer.waitForEvent("download");
+    await row.getByRole("button", { name: "Download" }).click();
+    const received = await getFile;
+    assert.equal(received.suggestedFilename(), "notes.md");
+    assert.equal(await fs.readFile(await received.path(), "utf8"), contents);
+    await row.getByRole("button", { name: "Collapse" }).click();
     await page.getByRole("button", { name: "Backup", exact: true }).click();
     const csvDownload = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export CSV", exact: true }).click();
@@ -363,6 +388,12 @@ export async function checkSecureDM(
       new Uint8Array(await fs.readFile(await (await htmlDownload).path())),
     );
     assert(Object.keys(zip).some((n) => n.endsWith(".webp")));
+    assert(
+      Object.entries(zip).some(
+        ([name, bytes]) =>
+          name.startsWith("files/") && strFromU8(bytes) === contents,
+      ),
+    );
     assert(
       Object.entries(zip).some(
         ([n, b]) => n.endsWith(".html") && strFromU8(b).includes(greeting),
@@ -386,7 +417,7 @@ export async function checkSecureDM(
       "PUT",
     );
     await expect(
-      page.getByRole("button", { name: "Attach image", exact: true }),
+      page.getByRole("button", { name: "Attach file", exact: true }),
     ).toHaveCount(0);
     await send(peer, `${label} text with images disabled`);
     await show(page, `${label} text with images disabled`);
@@ -492,7 +523,7 @@ export async function checkSecureDM(
       await restored.locator(".dm-home-entry").first().click();
       await show(restored, greeting + " edited");
       await expect(restored.locator(".dm-info")).toContainText(
-        "New messages and images are end-to-end encrypted.",
+        "New messages and attachments are end-to-end encrypted.",
         { timeout: 20000 },
       );
       assert(
@@ -582,7 +613,7 @@ export async function checkSecureDM(
           .getByRole("button", { name: "Start conversation", exact: true })
           .click();
         await expect(p.locator(".dm-info")).toContainText(
-          "New messages and images are end-to-end encrypted.",
+          "New messages and attachments are end-to-end encrypted.",
           { timeout: 20000 },
         );
       };

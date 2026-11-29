@@ -1,5 +1,6 @@
 import { AIClient } from "./ai.js";
 import type { DMEncryption } from "./dm.js";
+import { textAttachmentLimit, textAttachmentName } from "./text-attachments.js";
 import { ArchiveBudget, historyDelay } from "./history.js";
 import {
   cachedMessage,
@@ -1538,9 +1539,24 @@ export class InstanceClient {
     signal?: AbortSignal,
   ) {
     const dm = this.isDM(conversation);
+    const text = textAttachmentName(filename);
+    if (
+      text &&
+      !this.account.instance.capabilities?.includes("attachments.text.v1")
+    )
+      throw Error("This server does not support text attachments yet.");
+    if (
+      text &&
+      file.size >
+        textAttachmentLimit(
+          dm ? this.account.instance.limits.dm?.image_max_bytes : undefined,
+        )
+    )
+      throw Error("This text file exceeds the attachment size limit.");
     let prepared: Awaited<ReturnType<DMEncryption["prepareImage"]>> | undefined;
     if (dm) {
-      if (!this.dmEncryption) throw Error("DM image encryption is unavailable");
+      if (!this.dmEncryption)
+        throw Error("DM attachment encryption is unavailable");
       prepared = await this.dmEncryption.prepareImage(
         conversation,
         file,
@@ -1551,13 +1567,17 @@ export class InstanceClient {
     }
     const limit = dm
       ? this.account.instance.limits.dm!.image_max_bytes
-      : file.type.startsWith("image/")
-        ? this.account.instance.limits.image_max_bytes
-        : file.type.startsWith("video/")
-          ? this.account.instance.limits.video_max_bytes
-          : 0;
+      : text
+        ? textAttachmentLimit()
+        : file.type.startsWith("image/")
+          ? this.account.instance.limits.image_max_bytes
+          : file.type.startsWith("video/")
+            ? this.account.instance.limits.video_max_bytes
+            : 0;
     if (!limit || !file.size || file.size > limit)
-      throw Error("Choose an image or video within this server’s size limit.");
+      throw Error(
+        "Choose a supported, nonempty attachment within this server’s size limit.",
+      );
     // Uploads are raw binary. OpenAPI describes the media type, not a JSON body.
     const response = await this.runtime.fetch(
       `${this.origin}/api/v1/conversations/${encodeURIComponent(conversation)}/attachments?${new URLSearchParams({ filename, size: String(file.size), ...(dm ? { encrypted: "1" } : {}) })}`,

@@ -85,7 +85,7 @@ import { syncAudioPlugins } from "@haunt/browser/audio-plugins/cache";
 import { attachNarrator } from "@haunt/browser/narrator";
 import { ServerMenuEntries } from "./ServerMenus";
 import {
-  ATTACHMENT_TYPES,
+  attachmentPickerTypes,
   AttachmentDraft,
   hasFiles,
   transferredFiles,
@@ -2340,7 +2340,7 @@ export function ConversationView({
       {writable && (
         <div className="file-drop-overlay" aria-hidden="true">
           <Paperclip size={32} />
-          <strong>Drop images or videos</strong>
+          <strong>Drop files to attach</strong>
           <span>Add attachments to {title}</span>
         </div>
       )}
@@ -3118,7 +3118,7 @@ function Composer({
           <button
             type="button"
             className="attach icon"
-            aria-label={direct ? "Attach image" : "Attach image or video"}
+            aria-label="Attach file"
             disabled={busy || uploadState.entries.length >= 8}
             onClick={() => file.current?.click()}
           >
@@ -3130,11 +3130,7 @@ function Composer({
           ref={file}
           hidden
           multiple
-          accept={
-            direct
-              ? "image/png,image/jpeg,image/webp,image/gif"
-              : ATTACHMENT_TYPES
-          }
+          accept={attachmentPickerTypes(instance, direct)}
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
             e.target.value = "";

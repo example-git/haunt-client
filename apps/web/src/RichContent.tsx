@@ -13,6 +13,7 @@ import { followAudioOutput } from "@haunt/browser/audio-output";
 import {
   ExternalLink as LinkIcon,
   FileImage,
+  FileText,
   FileVideo,
   Play,
   X,
@@ -986,6 +987,13 @@ export function Attachment({
       if (url.current) URL.revokeObjectURL(url.current);
     };
   }, [visible, instance, id, known, aiChannel]);
+  if (meta?.content_type === "text/plain") {
+    return (
+      <div className="attachment-card" ref={ref}>
+        <TextAttachment key={id} instance={instance} meta={meta} />
+      </div>
+    );
+  }
   return (
     <div className="attachment-card" ref={ref}>
       {editingInstructions && meta && (
@@ -1101,5 +1109,93 @@ export function Attachment({
         </>
       )}
     </div>
+  );
+}
+
+function TextAttachment({
+  instance,
+  meta,
+}: {
+  instance: InstanceClient;
+  meta: Schemas["AttachmentsAttachment"];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  useEffect(() => {
+    if (!expanded) return;
+    const controller = new AbortController();
+    setError("");
+    void attachmentMedia(instance, meta.id, controller.signal)
+      .then((blob) => blob.text())
+      .then((value) => {
+        if (!controller.signal.aborted) setText(value);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(friendlyError(err));
+      });
+    return () => controller.abort();
+  }, [instance, meta.id, expanded]);
+  const download = async () => {
+    setDownloading(true);
+    setError("");
+    let url: string | undefined;
+    try {
+      const blob = await attachmentMedia(
+        instance,
+        meta.id,
+        AbortSignal.timeout(60000),
+      );
+      url = URL.createObjectURL(blob);
+      await saveMedia(url, meta.filename);
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      setDownloading(false);
+    }
+  };
+  return (
+    <>
+      <div className="text-attachment-row">
+        <FileText size={16} aria-hidden="true" />
+        <span>
+          {meta.filename} <small>{sizeLabel(meta.bytes)}</small>
+        </span>
+        <button
+          type="button"
+          className="text-button"
+          aria-expanded={expanded}
+          onClick={() => {
+            setExpanded(!expanded);
+            setText(undefined);
+            setError("");
+          }}
+        >
+          {expanded ? "Collapse" : "Expand"}
+        </button>
+        <button
+          type="button"
+          className="text-button"
+          disabled={downloading}
+          onClick={() => void download()}
+        >
+          Download
+        </button>
+      </div>
+      {expanded &&
+        !error &&
+        (text === undefined ? (
+          <small role="status">Loading…</small>
+        ) : (
+          <pre className="text-attachment-preview">{text}</pre>
+        ))}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

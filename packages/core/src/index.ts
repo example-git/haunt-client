@@ -22,6 +22,7 @@ export * from "./menus.js";
 export * from "./server-extensions.js";
 
 export * from "./dm.js";
+export * from "./text-attachments.js";
 export * from "./message-content.js";
 export * from "./account-address.js";
 export * from "./history.js";

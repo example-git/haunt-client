@@ -2359,6 +2359,25 @@ summary {
 }
 .embed-picture,
 .embed-play,
+.text-attachment-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.text-attachment-row span {
+  overflow-wrap: anywhere;
+}
+.text-attachment-row small {
+  color: var(--muted);
+}
+.text-attachment-preview {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.5rem;
+}
 .attachment-picture {
   display: block;
   border: 0;
