@@ -41,6 +41,18 @@ body {
   position: fixed;
   inset: 0;
 }
+@media (display-mode: standalone) {
+  :root[data-client-mode="standalone"],
+  :root[data-client-mode="standalone"] body {
+    background: var(--haunt-surface);
+  }
+  :root[data-client-mode="standalone"] body {
+    height: auto;
+  }
+  :root[data-client-mode="standalone"] .app {
+    height: 100%;
+  }
+}
 button,
 input,
 textarea,

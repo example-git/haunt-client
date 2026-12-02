@@ -125,6 +125,19 @@ it("retries a conflicting chunk and merges both devices", async () => {
   expect((await unpackTextChunk(saved)).map((m) => m.seq)).toEqual([1, 2]);
   expect((await local.archivedMessages(scope)).messages).toHaveLength(2);
 });
+it("accepts a migration marker concurrently committed by another device", async () => {
+  const local = await stored();
+  const server = cloud();
+  server.write.mockImplementationOnce(
+    async (_session, value, _expected, key) => {
+      server.put(key!, value);
+      throw new SyncError(409, "revision_conflict");
+    },
+  );
+  await syncTextArchive(session, local);
+  await syncTextArchive(session, local);
+  expect(server.write).toHaveBeenCalledTimes(1);
+});
 it("transfers no unchanged chunks and uploads only the chunk containing a local deletion", async () => {
   const local = await stored(1, 101),
     server = cloud();

@@ -9,6 +9,8 @@ import type { IndexedDBStore } from "../storage";
 import { digest } from "./crypto";
 import {
   loadSession,
+  revisionAttempts,
+  waitForRevisionRetry,
   SyncError,
   SyncService,
   SyncSessionReplaced,
@@ -159,7 +161,8 @@ export async function syncTextArchive(
       await checkSession();
       await store.restoreTextArchive([chunk], scopes);
       verified?.add(name);
-      const merged = (await store.textArchiveChunk(chunk))!;
+      // Empty chunks (including fully pruned ranges) need no local bucket.
+      const merged = (await store.textArchiveChunk(chunk)) ?? chunk;
       const normalized = async (value: TextArchiveChunk) =>
         JSON.stringify(
           (await unpackTextChunk(value)).sort(
@@ -201,7 +204,7 @@ export async function syncTextArchive(
       const name = await chunkName(initial);
       let chunk = initial;
       let complete = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < revisionAttempts; attempt++) {
         let known = await store.archiveSyncState(stateKey(name));
         if (known && verified && !verified.has(name)) {
           chunk = (await receive(name, known.revision))!;
@@ -231,9 +234,19 @@ export async function syncTextArchive(
           complete = true;
           break;
         } catch (error) {
-          if (!(error instanceof SyncError && error.status === 409))
+          if (!(
+            error instanceof SyncError && error.code === "revision_conflict"
+          ))
             throw error;
+          await waitForRevisionRetry(attempt);
           chunk = (await receive(name, known?.revision ?? 0))!;
+          if (
+            (await store.archiveSyncState(stateKey(name)))?.digest ===
+            (await digest(chunk.data))
+          ) {
+            complete = true;
+            break;
+          }
         }
       }
       if (!complete)
@@ -246,15 +259,29 @@ export async function syncTextArchive(
     if (
       legacy.value?.version !== 2 &&
       !(legacy.unchanged && checkpoint?.digest === "chunks-v2")
-    )
-      revision = (
-        await service.write(
-          session,
-          { format: "haunt-text-archive", version: 2, scope: session.scope },
-          revision,
-          name,
+    ) {
+      const marker = {
+        format: "haunt-text-archive",
+        version: 2,
+        scope: session.scope,
+      };
+      try {
+        revision = (await service.write(session, marker, revision, name))
+          .revision;
+      } catch (error) {
+        if (!(error instanceof SyncError && error.code === "revision_conflict"))
+          throw error;
+        const latest = await service.read<typeof marker>(session, name);
+        if (
+          latest.revision <= revision ||
+          latest.value?.format !== marker.format ||
+          latest.value.version !== marker.version ||
+          latest.value.scope !== marker.scope
         )
-      ).revision;
+          throw error;
+        revision = latest.revision;
+      }
+    }
     await store.saveArchiveSyncState(checkpointKey, {
       revision,
       digest: "chunks-v2",

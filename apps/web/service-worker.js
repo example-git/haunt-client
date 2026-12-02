@@ -81,6 +81,40 @@ self.addEventListener("message", (event) => {
   }
 });
 
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = event.notification.data;
+  if (
+    !target ||
+    ![target.instance, target.scope, target.conversation].every(
+      (value) =>
+        typeof value === "string" && value.length > 0 && value.length <= 512,
+    )
+  )
+    return;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window" });
+      for (const client of windows) {
+        try {
+          await client.focus();
+          client.postMessage({ type: "HAUNT_OPEN_NOTIFICATION", target });
+          return;
+        } catch {
+          // A window can close between enumeration and focus.
+        }
+      }
+      const url = new URL(base);
+      url.hash = new URLSearchParams({
+        notification: target.conversation,
+        instance: target.instance,
+        scope: target.scope,
+      }).toString();
+      await self.clients.openWindow(url.href);
+    })(),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);

@@ -1,7 +1,11 @@
 import { validateBackup, type ClientBackup } from "@haunt/core";
 import { canonical, open, seal, version } from "./crypto";
+import { mergeRecovery } from "./recovery-merge";
+import { validateDMRecovery } from "../dm-crypto/backup";
 import {
   loadSession,
+  revisionAttempts,
+  waitForRevisionRetry,
   saveSession,
   SyncError,
   SyncService,
@@ -16,6 +20,7 @@ interface Baseline {
   revision: number;
 }
 export class SyncConflict extends Error {
+  scope?: string;
   constructor(readonly fields: string[]) {
     super(
       "Both devices changed " +
@@ -70,6 +75,46 @@ export function inflate(values: Values): ClientBackup {
 }
 const same = (a: unknown, b: unknown) =>
   a === undefined || b === undefined ? a === b : canonical(a) === canonical(b);
+function mergePreference(
+  key: string,
+  previousLocal: unknown,
+  previousRemote: unknown,
+  local: unknown,
+  remote: unknown,
+  choice?: "local" | "cloud",
+): unknown {
+  if (same(local, previousLocal) || same(local, remote)) return remote;
+  if (same(remote, previousRemote)) return local;
+  const object = (v: unknown): v is Values =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
+  if (
+    object(local) &&
+    object(remote) &&
+    (previousLocal === undefined || object(previousLocal)) &&
+    (previousRemote === undefined || object(previousRemote))
+  ) {
+    const entries = new Map<string, unknown>();
+    const field = (obj: Values | undefined, name: string) =>
+      obj && Object.hasOwn(obj, name) ? obj[name] : undefined;
+    for (const name of new Set([
+      ...Object.keys(local),
+      ...Object.keys(remote),
+    ])) {
+      const value = mergePreference(
+        key,
+        field(previousLocal, name),
+        field(previousRemote, name),
+        field(local, name),
+        field(remote, name),
+        choice,
+      );
+      if (value !== undefined) entries.set(name, value);
+    }
+    return Object.fromEntries(entries);
+  }
+  if (!choice) throw new SyncConflict([key]);
+  return choice === "local" ? local : remote;
+}
 export function merge(
   base: Baseline,
   local: Values,
@@ -86,6 +131,46 @@ export function merge(
   ])) {
     const changedLocal = !same(local[key], base.local[key]),
       changedRemote = !same(remote[key], base.remote[key]);
+    if (
+      changedLocal &&
+      changedRemote &&
+      typeof local[key] === "string" &&
+      typeof remote[key] === "string" &&
+      key.startsWith("preference:") &&
+      key !== "preference:chatxo-voice-sounds"
+    ) {
+      const parse = (value: unknown) =>
+        typeof value === "string" ? JSON.parse(value) : undefined;
+      out[key] = JSON.stringify(
+        mergePreference(
+          key,
+          parse(base.local[key]),
+          parse(base.remote[key]),
+          parse(local[key]),
+          parse(remote[key]),
+          choice,
+        ),
+      );
+      continue;
+    }
+    if (
+      key === "dmRecovery" &&
+      typeof local[key] === "string" &&
+      typeof remote[key] === "string" &&
+      local[key] !== remote[key] &&
+      (changedLocal || changedRemote)
+    ) {
+      const recovery = mergeRecovery(
+        local[key],
+        remote[key],
+        choice,
+        base.local[key],
+        base.remote[key],
+      );
+      if (recovery === undefined) conflicts.push(key);
+      else out[key] = recovery;
+      continue;
+    }
     if (
       changedLocal &&
       changedRemote &&
@@ -148,13 +233,23 @@ export class SyncEngine {
       session: Session,
       value: ClientBackup,
       force: boolean,
+      choice?: "local" | "cloud",
+      choiceScope?: string,
     ) => Promise<void | string[]>,
     readonly persist: (value: Session) => Promise<void> = (value) =>
       saveSession(value, false),
   ) {}
-  sync(choice?: "local" | "cloud", force = false) {
+  sync(
+    choice?: "local" | "cloud",
+    force = false,
+    choiceScope = this.session.scope,
+  ) {
     if (this.running) return this.running;
-    const perform = () => this.run(choice, force);
+    const perform = () =>
+      this.run(choice, force, choiceScope).catch((error) => {
+        if (error instanceof SyncConflict) error.scope ??= this.session.scope;
+        throw error;
+      });
     this.running = (
       globalThis.navigator?.locks
         ? navigator.locks.request(
@@ -164,14 +259,7 @@ export class SyncEngine {
               this.session.device +
               ":" +
               this.session.scope,
-            { ifAvailable: true },
-            (lock) => {
-              if (!lock)
-                throw Error(
-                  "Sync is already running in another window. Try again shortly.",
-                );
-              return perform();
-            },
+            perform,
           )
         : perform()
     ).finally(() => {
@@ -179,7 +267,11 @@ export class SyncEngine {
     });
     return this.running;
   }
-  private async run(choice?: "local" | "cloud", force = false) {
+  private async run(
+    choice: "local" | "cloud" | undefined,
+    force: boolean,
+    choiceScope: string,
+  ) {
     const session = this.session,
       service = new SyncService(session.issuer, session.portal);
     const active = await loadSession();
@@ -207,36 +299,55 @@ export class SyncEngine {
       ? await open<Baseline>(session.backupKey, session.baseline, aad)
       : undefined;
     const local = flatten(validateBackup(await this.capture()));
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < revisionAttempts; attempt++) {
       const cloud = await service.read<ClientBackup>(session);
       if (previous && cloud.revision < previous.revision)
         throw Error(
           "The sync service returned an older backup. Restore was stopped.",
         );
       const remote = cloud.value ? flatten(validateBackup(cloud.value)) : {};
+      // On first sign-in, prefer cloud settings for keys present on both
+      // devices. Local-only keys and the contents of both DM caches survive.
       const baseline = previous ?? {
-        local,
+        local: Object.fromEntries(
+          Object.keys(remote).map((key) => [key, local[key]]),
+        ),
         remote: {},
         revision: cloud.revision,
       };
-      // On the first sign-in restore the cloud copy and retain local entries absent from it.
-      const merged = previous
-        ? merge(baseline, local, remote, choice)
-        : { ...local, ...remote };
+      const merged = merge(
+        baseline,
+        local,
+        remote,
+        choiceScope === session.scope ? choice : undefined,
+      );
       let revision = cloud.revision;
       if (force || !same(merged, remote)) {
+        if (
+          typeof merged.dmRecovery === "string" &&
+          merged.dmRecovery !== remote.dmRecovery
+        )
+          await validateDMRecovery(merged.dmRecovery);
         try {
           revision = (
             await service.write(session, inflate(merged), cloud.revision)
           ).revision;
         } catch (error) {
-          if (error instanceof SyncError && error.status === 409) continue;
+          if (error instanceof SyncError && error.code === "revision_conflict") {
+            await waitForRevisionRetry(attempt);
+            continue;
+          }
           throw error;
         }
       }
       const value = inflate(merged);
       this.warnings = (await this.apply(value)) ?? [];
       const captured = flatten(await this.capture());
+      // Messages may arrive during the network round trip. Only acknowledge
+      // recovery data included in this pass so the next pass picks them up.
+      if (local.dmRecovery !== undefined)
+        captured.dmRecovery = local.dmRecovery;
+      else delete captured.dmRecovery;
       // A freshly restored account has a new independent credential. Publish it
       // on the next pass so backup access does not depend on the old device.
       for (const key of Object.keys(merged))
@@ -254,7 +365,14 @@ export class SyncEngine {
       await this.persist(session);
       if (this.mirror)
         this.warnings.push(
-          ...((await this.mirror(service, session, value, force)) ?? []),
+          ...((await this.mirror(
+            service,
+            session,
+            value,
+            force,
+            choice,
+            choiceScope,
+          )) ?? []),
         );
       return;
     }

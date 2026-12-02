@@ -9,7 +9,7 @@ import {
   type SecretImage,
 } from "./storage";
 import { engine } from "./engine";
-interface Recovery {
+export interface Recovery {
   version: 1;
   accounts: { scope: string; state: CryptoAccount }[];
   decoded: { key: [string, string]; value: PlainPayload }[];
@@ -70,6 +70,7 @@ export async function exportDMRecovery(
           "archives",
           IDBKeyRange.bound([scope, ""], [scope, "\uffff"]),
         )) {
+          if (state.device === a.device) continue;
           accountSize(state);
           out.accounts.push({ scope, state });
         }
@@ -224,7 +225,7 @@ export async function validateDMRecovery(raw: string): Promise<Recovery> {
         !uuid(m.author_id) ||
         !uuid(m.request_id) ||
         typeof m.deleted !== "boolean" ||
-        ![undefined, "legacy", "encrypted", "unavailable"].includes(
+        ![undefined, "legacy", "pending", "encrypted", "unavailable"].includes(
           m.security,
         ) ||
         (m.edited_at !== undefined &&

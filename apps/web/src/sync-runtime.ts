@@ -22,6 +22,7 @@ interface Status {
   busy: boolean;
   error: string;
   conflict: boolean;
+  conflictScope?: string;
   lastSync?: string;
   notice?: string;
   recoveryKey?: string;
@@ -44,10 +45,11 @@ function update(patch: Partial<Status>) {
 export async function syncNow(choice?: "local" | "cloud", force = false) {
   if (!engine || state.busy) return;
   force ||= !!state.session?.resyncRequired;
-  update({ busy: true, error: "", conflict: false });
+  const choiceScope = state.conflictScope;
+  update({ busy: true, error: "", conflict: false, conflictScope: undefined });
   try {
     const session = engine.session;
-    if (session.scope !== "full") await engine.sync(choice, force);
+    if (session.scope !== "full") await engine.sync(choice, force, choiceScope);
     const scopes =
       session.scope === "full"
         ? undefined
@@ -67,7 +69,7 @@ export async function syncNow(choice?: "local" | "cloud", force = false) {
         throw error;
       archiveError = error;
     }
-    if (session.scope === "full") await engine.sync(choice, force);
+    if (session.scope === "full") await engine.sync(choice, force, choiceScope);
     if (archiveError) throw archiveError;
     if (state.session?.resyncRequired) {
       state.session.resyncRequired = false;
@@ -101,6 +103,7 @@ export async function syncNow(choice?: "local" | "cloud", force = false) {
           ? error.message
           : "Try again or sign in again."),
       conflict: error instanceof SyncConflict,
+      conflictScope: error instanceof SyncConflict ? error.scope : undefined,
     });
     throw error;
   } finally {
@@ -129,7 +132,7 @@ export async function enableSync(session: Session, force = false) {
     () => collectSyncBackup(scoped),
     (value) => applySyncBackup(value, scoped),
     fullClient
-      ? async (_service, _session, backup, force) => {
+      ? async (_service, _session, backup, force, choice, choiceScope) => {
           const warnings: string[] = [];
           const archiveErrors: string[] = [];
           const delegated = await service.request<{ origins: string[] }>(
@@ -172,7 +175,7 @@ export async function enableSync(session: Session, force = false) {
                 await saveSession(session, false);
               },
             );
-            await childEngine.sync(undefined, force);
+            await childEngine.sync(choice, force, choiceScope);
             warnings.push(...childEngine.warnings);
             try {
               await syncTextArchive(child, messageStore, scopes, force);

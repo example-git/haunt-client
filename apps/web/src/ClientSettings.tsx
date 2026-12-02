@@ -1,4 +1,5 @@
 import { DesktopUpdates } from "./DesktopUpdates";
+import { requestCaptureAccess } from "./device-access";
 import { copyText } from "./clipboard";
 import { DesktopStorage } from "./DesktopStorage";
 import { DesktopCallControls } from "./DesktopCalls";
@@ -477,22 +478,7 @@ export function ClientSettingsContent({
       await refresh();
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia)
-      throw Error(
-        "Device selection needs the desktop app or a browser on HTTPS or localhost.",
-      );
-    const stream = await navigator.mediaDevices.getUserMedia(
-      kind === "audio"
-        ? {
-            audio: {
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
-            },
-          }
-        : { video: true },
-    );
-    stream.getTracks().forEach((track) => track.stop());
+    await requestCaptureAccess(kind);
     setCaptureAccess((previous) => ({ ...previous, [kind]: true }));
     await refresh();
   };

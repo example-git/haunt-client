@@ -38,6 +38,13 @@ export class SyncError extends Error {
     super(code.replace(/_/g, " "));
   }
 }
+export const revisionAttempts = 5;
+export async function waitForRevisionRetry(attempt: number) {
+  if (attempt + 1 < revisionAttempts)
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, 25 * 2 ** attempt * (1 + Math.random())),
+    );
+}
 export class SyncSecretsChanged extends Error {
   constructor(
     message: string,

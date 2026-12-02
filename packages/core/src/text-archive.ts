@@ -78,8 +78,8 @@ export function mergeArchivedText(
   next: ArchivedText,
 ) {
   if (!old) return next;
-  if (old.removed) return old;
-  if (next.removed) return { ...next, body: "" };
+  if (old.removed && !next.removed) return old;
+  if (next.removed && !old.removed) return { ...next, body: "" };
   const before = Date.parse(old.edited_at || old.created_at);
   const after = Date.parse(next.edited_at || next.created_at);
   return after > before ||

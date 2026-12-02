@@ -314,6 +314,16 @@ dialog.settings-dialog {
 .settings-dialog .settings-nav-toggle {
   display: none;
 }
+:root[data-client-mode="standalone"] dialog.settings-dialog {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
+  max-width: calc(100% - var(--safe-left) - var(--safe-right));
+  margin: auto;
+}
 @media (max-width: 600px) {
   dialog.settings-dialog {
     width: calc(100vw - 16px);

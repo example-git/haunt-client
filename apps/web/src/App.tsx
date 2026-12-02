@@ -55,6 +55,7 @@ import {
 import { AccountLabel } from "./AccountLabel";
 import { MessageSecurity } from "./MessageSecurity";
 import { ToastStack } from "./ToastStack";
+import { WebNotificationPrompt } from "./WebNotificationPrompt";
 import { useAccountDirectory } from "./useAccountDirectory";
 import {
   findAccounts,
@@ -568,6 +569,66 @@ export function App() {
     notifications.clear(target.scope, ping.conversation);
   };
   const routing = useRef({ selected: "", conversation: "", open: openPing });
+  const [webNotification, setWebNotification] =
+    useState<Pick<Ping, "instance" | "scope" | "conversation">>();
+  useEffect(() => {
+    if (import.meta.env.MODE !== "standalone") return;
+    const accept = (
+      instance: unknown,
+      scope: unknown,
+      conversation: unknown,
+    ) => {
+      if (
+        typeof instance === "string" &&
+        typeof scope === "string" &&
+        typeof conversation === "string" &&
+        instance &&
+        scope &&
+        conversation
+      )
+        setWebNotification({ instance, scope, conversation });
+    };
+    if (location.hash.startsWith("#notification=")) {
+      const params = new URLSearchParams(location.hash.slice(1));
+      accept(
+        params.get("instance"),
+        params.get("scope"),
+        params.get("notification"),
+      );
+      history.replaceState(
+        history.state,
+        "",
+        location.pathname + location.search,
+      );
+    }
+    const clicked = (event: MessageEvent) => {
+      if (event.data?.type !== "HAUNT_OPEN_NOTIFICATION") return;
+      const target = event.data.target;
+      accept(target?.instance, target?.scope, target?.conversation);
+    };
+    navigator.serviceWorker?.addEventListener("message", clicked);
+    return () =>
+      navigator.serviceWorker?.removeEventListener("message", clicked);
+  }, []);
+  useEffect(() => {
+    if (!webNotification || restoring) return;
+    const target = client.instances.get(webNotification.instance);
+    if (webNotification.conversation === notificationTestConversation) {
+      clearNotificationTest();
+    } else if (target && target.scope === webNotification.scope) {
+      let opened = false;
+      const openWhenReady = () => {
+        if (opened || target.snapshot.status !== "online") return;
+        opened = true;
+        routing.current.open(webNotification);
+        setWebNotification(undefined);
+      };
+      const off = target.subscribe(openWhenReady);
+      openWhenReady();
+      return off;
+    }
+    setWebNotification(undefined);
+  }, [webNotification, restoring, instances]);
   const [selectedConversations, setSelectedConversations] = useState<
     Record<string, string>
   >({});
@@ -999,6 +1060,9 @@ export function App() {
         />
       )}
       <ToastStack>
+        {import.meta.env.MODE === "standalone" && (
+          <WebNotificationPrompt onError={setError} />
+        )}
         <DesktopRuntimeNotice />
         {call && (
           <CallPluginNotice

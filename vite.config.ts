@@ -15,6 +15,9 @@ export default defineConfig(({ command, mode }) => {
     : { version: 1, id: buildID };
   return {
     define: {
+      "import.meta.env.HAUNT_STATUS_BAR_STYLE": JSON.stringify(
+        standalone ? "default" : "black-translucent",
+      ),
       __HAUNT_BUILD_ID__: JSON.stringify(buildID),
       __HAUNT_WEB_BUILD__: JSON.stringify(marker),
     },

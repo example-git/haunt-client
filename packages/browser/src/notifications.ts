@@ -286,11 +286,29 @@ async function showPopup(
   if (popupPermission() !== "granted")
     return "Popup blocked: this browser has not granted notification permission.";
   try {
-    const popup = new Notification(payload.title, {
+    const options: NotificationOptions = {
       body: payload.body,
       tag: `${ping.scope}:${ping.conversation}`,
       silent: true,
-    });
+    };
+    if (import.meta.env.MODE === "standalone" && navigator.serviceWorker) {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (
+        registration?.active &&
+        typeof registration.showNotification === "function"
+      ) {
+        await registration.showNotification(payload.title, {
+          ...options,
+          data: {
+            scope: ping.scope,
+            instance: ping.instance,
+            conversation: ping.conversation,
+          },
+        });
+        return "The browser accepted the notification.";
+      }
+    }
+    const popup = new Notification(payload.title, options);
     livePopups.add(popup);
     while (livePopups.size > 50) {
       const oldest = livePopups.values().next().value!;

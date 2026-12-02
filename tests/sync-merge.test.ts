@@ -1,6 +1,71 @@
 import { describe, expect, it } from "vitest";
 import { merge, SyncConflict } from "../packages/browser/src/sync/engine";
 describe("sync merge", () => {
+  it("merges edits to separate settings inside a stored preference", () => {
+    const key = "preference:chatxo-client-preferences-v1";
+    const before = {
+      [key]: JSON.stringify({ channels: { a: true, b: true } }),
+    };
+    const result = merge(
+      { local: before, remote: before, revision: 1 },
+      { [key]: JSON.stringify({ channels: { a: false, b: true } }) },
+      { [key]: JSON.stringify({ channels: { a: true } }) },
+    );
+    expect(JSON.parse(result[key] as string)).toEqual({
+      channels: { a: false },
+    });
+  });
+  it("combines recovered messages and keeps the owning device's key state", () => {
+    const bundle = (device: string, messages: string[], archived?: string) =>
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          { scope: "s", state: { device, engine: device } },
+          ...(archived
+            ? [
+                {
+                  scope: "s",
+                  state: { device: archived, archive: archived, engine: "old" },
+                },
+              ]
+            : []),
+        ],
+        decoded: [],
+        images: [],
+        delivered: [],
+        messages: [
+          {
+            scope: "s",
+            items: messages.map((id) => ({
+              id,
+              seq: id === "first" ? 1 : 2,
+              conversation_id: "room",
+              author_id: "user",
+              request_id: id,
+              body: id,
+              attachment_ids: [],
+              deleted: false,
+              created_at: "2026-01-01T00:00:00Z",
+            })),
+          },
+        ],
+      });
+    const local = { dmRecovery: bundle("a", ["first"], "b") };
+    const remote = { dmRecovery: bundle("b", ["second"], "a") };
+    const result = merge({ local: {}, remote: {}, revision: 0 }, local, remote);
+    const recovery = JSON.parse(result.dmRecovery as string);
+    expect(
+      recovery.messages[0].items.map((row: { id: string }) => row.id),
+    ).toEqual(["second", "first"]);
+    expect(
+      recovery.accounts.map(
+        (row: { state: { engine: string } }) => row.state.engine,
+      ),
+    ).toEqual(["b", "a"]);
+    expect(
+      merge({ local: {}, remote: {}, revision: 1 }, local, result),
+    ).toEqual(result);
+  });
   it("preserves simultaneous independent changes and deletions", () => {
     const before = { a: "old", b: "old", c: "remove" };
     expect(
