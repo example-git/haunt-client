@@ -489,6 +489,43 @@ describe("reactive call safety", () => {
     expect(call.snapshot.state.muted).toBe(false);
   });
 
+  it("honors a reconnect event while acquisition of the same device is pending", async () => {
+    const { call, raw, transport } = await connected();
+    const pending = deferred();
+    const stale = new Track();
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementationOnce(
+      async () => {
+        await pending.promise;
+        return new MediaStream([stale as unknown as MediaStreamTrack]);
+      },
+    );
+    raw.end();
+    await vi.waitFor(() =>
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2),
+    );
+    navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+    pending.resolve();
+    await vi.waitFor(() => expect(transport.publish).toHaveBeenCalledTimes(2));
+    expect(stale.readyState).toBe("ended");
+    expect(hardware.open).toHaveBeenCalledTimes(2);
+    const replacement = await hardware.open.mock.results[1].value;
+    expect(transport.publish.mock.lastCall[0].get("audio")).toBe(
+      replacement.track,
+    );
+    expect(call.snapshot.state.muted).toBe(false);
+  });
+
+  it("retries a briefly unavailable input even without a second device event", async () => {
+    const { raw, call, transport } = await connected();
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValueOnce(
+      new DOMException("Microphone unavailable", "NotReadableError"),
+    );
+    raw.end();
+    await vi.waitFor(() => expect(transport.publish).toHaveBeenCalledTimes(2));
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(3);
+    expect(call.snapshot.state.muted).toBe(false);
+  });
+
   it.each(["camera", "screen"] as const)(
     "derives %s state from capture and immediately stops associated audio on source end",
     async (purpose) => {

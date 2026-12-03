@@ -46,6 +46,18 @@ export async function checkNoiseGate(sender, browser, fixtures, label) {
       await sender.getByLabel("Noise gate", { exact: true }).uncheck();
       await sender.getByLabel("Automatic gain", { exact: true }).uncheck();
       await close();
+      await sender.evaluate(() => {
+        const devices = navigator.mediaDevices;
+        const capture = devices.getUserMedia.bind(devices);
+        devices.getUserMedia = async (constraints) => {
+          const stream = await capture(constraints);
+          if (constraints.audio) {
+            window.callGateInput = stream.getAudioTracks()[0];
+            devices.getUserMedia = capture;
+          }
+          return stream;
+        };
+      });
       for (const page of [receiver, sender])
         await page
           .locator(`[data-channel-id="${server.voice}"] button.channel`)
@@ -126,6 +138,21 @@ export async function checkNoiseGate(sender, browser, fixtures, label) {
       });
       await plugin.focus();
       await plugin.press("Home");
+      await expect.poll(() => speechPeak(receiver)).toBeLessThan(0.0001);
+      // Some drivers resume the same input without reporting a device change.
+      await sender.evaluate(() => {
+        const input = window.callGateInput;
+        if (input.readyState !== "live") throw Error("Call microphone ended");
+        input.dispatchEvent(new Event("mute"));
+        input.dispatchEvent(new Event("unmute"));
+      });
+      await expect
+        .poll(() => sender.evaluate(() => window.callGateInput.readyState))
+        .toBe("ended");
+      await expect(sender.locator(".call-panel")).toHaveAttribute(
+        "data-noise-suppression",
+        "active",
+      );
       await expect.poll(() => speechPeak(receiver)).toBeLessThan(0.0001);
       await plugin.press("End");
       await expect.poll(() => speechPeak(receiver)).toBeGreaterThan(0.01);

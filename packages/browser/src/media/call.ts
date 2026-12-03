@@ -213,6 +213,7 @@ export class Call {
   private microphoneGeneration = 0;
   private microphoneReplacement: Promise<void> = Promise.resolve();
   private microphonePendingDevice?: string;
+  private microphoneRetry?: ReturnType<typeof setTimeout>;
   private offDeviceChange?: () => void;
   private speakingTrack?: MediaStreamTrack;
   private voiceIntent: VoiceIntent = { muted: false, deafened: false };
@@ -404,7 +405,8 @@ export class Call {
         stream,
         false,
         (noiseSuppression) => {
-          if (!this.ended) this.change({ noiseSuppression });
+          if (!this.ended && this.microphoneAbort === abort)
+            this.change({ noiseSuppression });
         },
         abort.signal,
         {
@@ -417,7 +419,8 @@ export class Call {
           enabled: prefs.noiseGate,
           threshold: prefs.noiseGateThreshold,
           onError: (error) => {
-            if (!this.ended) this.reportGateError(error);
+            if (!this.ended && this.microphoneAbort === abort)
+              this.reportGateError(error);
           },
         },
       );
@@ -482,11 +485,7 @@ export class Call {
       this.updateLocal();
       await this.join();
       if (this.ended) return;
-      stream.getAudioTracks()[0].onended = () => {
-        if (!this.ended && this.microphoneStream === stream)
-          void this.replaceMicrophone();
-      };
-      const deviceChanged = () => void this.replaceMicrophone();
+      const deviceChanged = () => void this.replaceMicrophone(0);
       navigator.mediaDevices.addEventListener("devicechange", deviceChanged);
       this.offDeviceChange = () =>
         navigator.mediaDevices.removeEventListener(
@@ -497,7 +496,7 @@ export class Call {
         stream.getAudioTracks()[0].readyState === "ended" ||
         getPreferences().microphone !== this.microphoneDevice
       )
-        void this.replaceMicrophone();
+        void this.replaceMicrophone(0);
     } catch (error) {
       await this.end(
         error instanceof Error ? error.message : "Could not start the call.",
@@ -505,24 +504,51 @@ export class Call {
       throw error;
     }
   }
-  private replaceMicrophone() {
+  private replaceMicrophone(recoveryAttempt?: number) {
     const device = getPreferences().microphone;
     // Loading the replacement's audio plugin emits progress updates. Those
     // updates must not cancel and restart the same device change indefinitely.
-    if (device === this.microphonePendingDevice)
+    if (
+      recoveryAttempt === undefined &&
+      device === this.microphonePendingDevice
+    )
       return this.microphoneReplacement;
+    // The same device ID can disappear and return while capture is pending.
+    // A hardware notification supersedes that attempt, even for the same ID.
+    clearTimeout(this.microphoneRetry);
     this.microphonePendingDevice = device;
     const generation = ++this.microphoneGeneration;
     this.microphoneReplacement = this.microphoneReplacement
       .catch(() => {})
-      .then(() => this.performMicrophoneReplacement(generation))
+      .then(async () => {
+        const canRetry = recoveryAttempt !== undefined && recoveryAttempt < 4;
+        const recovered = await this.performMicrophoneReplacement(
+          generation,
+          canRetry,
+        );
+        if (
+          recovered === false &&
+          generation === this.microphoneGeneration &&
+          canRetry
+        ) {
+          // Some drivers report the device before it can capture audio, then
+          // send no further event. Give it a bounded window to settle.
+          this.microphoneRetry = setTimeout(
+            () => void this.replaceMicrophone(recoveryAttempt + 1),
+            250 * 2 ** recoveryAttempt,
+          );
+        }
+      })
       .finally(() => {
         if (generation === this.microphoneGeneration)
           this.microphonePendingDevice = undefined;
       });
     return this.microphoneReplacement;
   }
-  private async performMicrophoneReplacement(generation: number) {
+  private async performMicrophoneReplacement(
+    generation: number,
+    canRetry: boolean,
+  ) {
     if (
       this.ended ||
       generation !== this.microphoneGeneration ||
@@ -533,6 +559,9 @@ export class Call {
     let stream: MediaStream | undefined;
     let microphone: MicrophoneCapture | undefined;
     const abort = new AbortController();
+    const processing: { noiseSuppression: NoiseStatus } = {
+      noiseSuppression: "off",
+    };
     try {
       stream = await openMicrophone(
         prefs.microphone,
@@ -548,7 +577,8 @@ export class Call {
         stream,
         prefs.noiseSuppression,
         (noiseSuppression) => {
-          if (!this.ended && generation === this.microphoneGeneration)
+          processing.noiseSuppression = noiseSuppression;
+          if (!this.ended && this.microphoneAbort === abort)
             this.change({ noiseSuppression });
         },
         abort.signal,
@@ -562,7 +592,7 @@ export class Call {
           enabled: prefs.noiseGate,
           threshold: prefs.noiseGateThreshold,
           onError: (error) => {
-            if (!this.ended && generation === this.microphoneGeneration)
+            if (!this.ended && this.microphoneAbort === abort)
               this.reportGateError(error);
           },
         },
@@ -571,6 +601,10 @@ export class Call {
         microphone.close();
         return;
       }
+      if (stream.getAudioTracks()[0].readyState === "ended")
+        throw Error("The microphone disconnected during setup.");
+      if (canRetry && processing.noiseSuppression === "fallback")
+        throw Error("The microphone noise processor is unavailable.");
       microphone.setMuted(this.snapshot.state.muted);
       microphone.setGate({
         enabled: getPreferences().noiseGate,
@@ -608,27 +642,23 @@ export class Call {
         return;
       }
       this.microphoneDevice = prefs.microphone;
-      this.observeTrack(stream.getAudioTracks()[0]);
-      this.observeTrack(microphone.track);
-      stream.getAudioTracks()[0].onended = () => {
-        if (!this.ended && this.microphoneStream === stream)
-          void this.replaceMicrophone();
-      };
-      previousStream?.getAudioTracks().forEach((track) => {
-        track.onended = null;
-      });
       previousAbort?.abort();
       previousMicrophone?.close();
       if (previousMicrophone) this.microphones.delete(previousMicrophone);
       previousStream?.getTracks().forEach((track) => track.stop());
-      this.change();
-      this.synchronizeStateInBackground();
+      this.change(processing);
+      this.reportGateError(microphone.gateError);
       await this.refreshProcessing();
+      if (this.ended || generation !== this.microphoneGeneration) return;
+      if (microphone.gateError) return false;
       this.change({ error: undefined });
+      return true;
     } catch (error) {
-      abort.abort();
-      microphone?.close();
-      stream?.getTracks().forEach((track) => track.stop());
+      if (this.microphoneAbort !== abort) {
+        abort.abort();
+        microphone?.close();
+        stream?.getTracks().forEach((track) => track.stop());
+      }
       if (!this.ended && generation === this.microphoneGeneration)
         this.change({
           error:
@@ -636,6 +666,12 @@ export class Call {
               ? `Could not switch microphones: ${error.message}`
               : "Could not switch microphones.",
         });
+      if (
+        error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "SecurityError")
+      )
+        return;
+      return false;
     } finally {
       if (stream) this.pendingMicrophones.delete(stream);
       if (microphone && microphone !== this.microphone)
@@ -664,13 +700,14 @@ export class Call {
       threshold: prefs.noiseGateThreshold,
     });
     await microphone.setGain(prefs.microphoneGain, prefs.automaticGainControl);
-    if (this.ended) return;
+    if (this.ended || microphone !== this.microphone) return;
     const catalog = pluginDownloads(this.client).getSnapshot().catalog;
     if (catalog !== "ready" && getPreferences().noiseSuppression) {
       await microphone.setSuppression(false);
-      this.change({
-        noiseSuppression: catalog === "error" ? "fallback" : "loading",
-      });
+      if (!this.ended && microphone === this.microphone)
+        this.change({
+          noiseSuppression: catalog === "error" ? "fallback" : "loading",
+        });
       return;
     }
     await microphone.setSuppression(
@@ -983,8 +1020,19 @@ export class Call {
   }
   private observeTrack(track: MediaStreamTrack) {
     if (this.observedTracks.has(track)) return;
-    const changed = () => {
+    let interrupted = false;
+    const changed = (event: Event) => {
       if (this.ended) return;
+      if (track === this.microphoneStream?.getAudioTracks()[0]) {
+        if (event.type === "mute") interrupted = true;
+        if (
+          this.offDeviceChange &&
+          (event.type === "ended" || (event.type === "unmute" && interrupted))
+        ) {
+          interrupted = false;
+          void this.replaceMicrophone(0);
+        }
+      }
       this.change();
       this.synchronizeStateInBackground();
     };
@@ -1377,11 +1425,9 @@ export class Call {
     this.sourceMeters.clear();
     this.offSpeaking = undefined;
     this.microphoneGeneration++;
+    clearTimeout(this.microphoneRetry);
     this.microphoneAbort?.abort();
     this.offDeviceChange?.();
-    this.microphoneStream?.getAudioTracks().forEach((track) => {
-      track.onended = null;
-    });
     for (const microphone of this.microphones) microphone.close();
     this.microphones.clear();
     for (const stream of this.pendingMicrophones)
