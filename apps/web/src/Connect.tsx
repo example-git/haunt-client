@@ -172,6 +172,7 @@ export function Connect({
             : "Connect to a server"
       }
       onClose={onClose}
+      phonePage
       wide={multiServerClient()}
     >
       <div className={multiServerClient() ? "connect-sync-columns" : ""}>

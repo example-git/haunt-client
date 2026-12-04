@@ -145,6 +145,10 @@ export async function checkPluginDownloads(page, fixtures, label = "browser") {
     "fallback",
   );
   await expect(page.locator(".call-plugin-notice")).toHaveCount(1);
+  assert.ok(
+    (await page.evaluate(() => window.modelRequests)) >= 4,
+    "The manual retry is offered only after automatic attempts fail",
+  );
   await page
     .getByRole("button", { name: "Account settings", exact: true })
     .click();
@@ -215,8 +219,7 @@ export async function checkPluginDownloads(page, fixtures, label = "browser") {
   );
   await expect(page.locator(".call-plugin-notice")).toHaveCount(0);
   await leave();
-  // A processor failure is different from a download failure. Refreshing its
-  // already-cached catalog must restart that processor without changing options.
+  // One failed worker must restart from cache without opening settings.
   await page.evaluate(() => {
     window.failPluginWorker = true;
   });
@@ -226,12 +229,9 @@ export async function checkPluginDownloads(page, fixtures, label = "browser") {
     "data-noise-suppression",
     "fallback",
   );
-  await page
-    .getByRole("button", { name: "Account settings", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Server audio plugins", exact: true })
-    .click();
+  await expect(
+    page.getByRole("button", { name: "Retry noise suppression" }),
+  ).toHaveCount(0);
   await expect(page.locator(".call-panel")).toHaveAttribute(
     "data-noise-suppression",
     "active",
@@ -240,7 +240,6 @@ export async function checkPluginDownloads(page, fixtures, label = "browser") {
     page.locator('.call-plugin-notice[data-state="fallback"]'),
   ).toHaveCount(0);
   await expect(page.locator(".call-plugin-notice")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await page.evaluate(() => window.modelRequests), 0);
   await leave();
   await page.evaluate(() => {

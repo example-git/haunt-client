@@ -1,0 +1,327 @@
+:root:not([data-native-window]),
+:root:not([data-native-window]) :is(body, #root) {
+  touch-action: manipulation;
+}
+
+.phone-options-content {
+  display: contents;
+}
+
+:root[data-phone-layout] {
+  --phone-left: env(safe-area-inset-left, 0px);
+  --phone-right: env(safe-area-inset-right, 0px);
+  --phone-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-gutter: clamp(12px, 4vw, 20px);
+  --titlebar-height: calc(48px + env(safe-area-inset-top, 0px));
+}
+
+/* Drawers extend beyond the viewport. Restoring focus must only scroll the
+   active pane, never shift the entire phone shell behind the fixed server rail. */
+:root[data-phone-layout],
+:root[data-phone-layout] body,
+:root[data-phone-layout] #root {
+  overflow: clip;
+}
+
+:root[data-phone-layout] dialog.phone-options-page[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: var(--phone-viewport-top, 0px) 0 auto;
+  width: 100%;
+  height: var(--phone-viewport-height, 100dvh);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--haunt-raised);
+}
+
+:root[data-phone-layout] .phone-options-page {
+  & > .dialog-head {
+    flex: none;
+    min-height: var(--titlebar-height);
+    gap: 8px;
+    margin: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top, 0px) calc(6px + var(--phone-right)) 0
+      calc(var(--phone-gutter) + var(--phone-left));
+    background: var(--chrome-fill, var(--haunt-surface));
+    color: var(--chrome-text, var(--text));
+  }
+  & > .dialog-head h2 {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+  & > .dialog-head .icon {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+  & .settings-size-toggle,
+  & .settings-nav-toggle {
+    display: none;
+  }
+  & .settings-layout {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+  & .settings-layout[data-phone-view="index"] > .settings-content,
+  & .settings-layout[data-phone-view="detail"] > nav {
+    display: none;
+  }
+  & .settings-nav,
+  & .settings-content,
+  & .phone-options-content {
+    display: block;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    padding: 12px calc(var(--phone-right) + var(--phone-gutter))
+      calc(var(--phone-bottom) + 16px)
+      calc(var(--phone-left) + var(--phone-gutter));
+  }
+  & .settings-nav {
+    border: 0;
+  }
+  & > .settings-back {
+    position: absolute;
+    z-index: 2;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    left: calc(var(--phone-left) + var(--phone-gutter));
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-text);
+    box-shadow: 0 3px 12px #0005;
+  }
+  & .settings-layout[data-phone-view="detail"] {
+    overflow-wrap: anywhere;
+  }
+  & .settings-section-title {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: calc(env(safe-area-inset-top, 0px) + 64px);
+    margin: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px)
+      calc(var(--phone-right) + var(--phone-gutter)) 8px
+      calc(var(--phone-left) + var(--phone-gutter) + 60px);
+    font-size: 1.375rem;
+    line-height: 1.25;
+  }
+  & .settings-scope {
+    display: flex;
+  }
+  & .settings-nav-body {
+    display: block;
+  }
+  & .settings-search,
+  & .settings-nav-item,
+  & .settings-group-toggle,
+  & .channel-settings-tabs button {
+    min-height: 44px;
+  }
+  & .settings-nav-item {
+    font-size: 0.95rem;
+  }
+  & .settings-nav-item::after {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin-inline: auto 4px;
+    border: solid currentColor;
+    border-width: 1.5px 1.5px 0 0;
+    opacity: 0.6;
+    transform: rotate(45deg);
+  }
+  & .settings-content .form label {
+    font-size: 0.875rem;
+  }
+  &
+    :is(.settings-content, .phone-options-content)
+    :is(
+      button.primary,
+      button.secondary,
+      input:not([type]),
+      input[type="text"],
+      input[type="password"],
+      input[type="search"],
+      input[type="email"],
+      select
+    ) {
+    min-height: 44px;
+  }
+  & .settings-group-toggle {
+    font-size: 0.8rem;
+  }
+  & .channel-settings-tabs {
+    flex-direction: column;
+    align-items: stretch;
+    overflow-y: auto;
+    padding: 12px calc(var(--phone-gutter) + var(--phone-right))
+      calc(var(--phone-bottom) + 16px)
+      calc(var(--phone-gutter) + var(--phone-left));
+  }
+  & .channel-settings-tabs button {
+    text-align: start;
+  }
+  & :is(.form-columns, .theme-library-toolbar, .button-row) {
+    flex-wrap: wrap;
+  }
+  & .channel-menu {
+    position: static;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+    background: transparent;
+  }
+  & .channel-menu button {
+    min-height: 44px;
+    font-size: 0.95rem;
+  }
+}
+
+:root[data-phone-layout] .app {
+  --rail-width: calc(62px + var(--phone-left));
+  height: var(--phone-viewport-height, 100dvh);
+}
+:root[data-phone-layout] .app .server-rail {
+  padding-left: var(--phone-left);
+}
+:root[data-phone-layout] .app > .member-panel {
+  padding-right: calc(14px + var(--phone-right));
+}
+:root[data-phone-layout] .app-titlebar .conversation-head {
+  gap: 2px;
+  padding-inline: 4px;
+}
+:root[data-phone-layout] .app-titlebar .conversation-head > div {
+  min-width: 0;
+}
+:root[data-phone-layout] .titlebar-server,
+:root[data-phone-layout] .conversation-head :is(.channel-symbol, p) {
+  display: none;
+}
+:root[data-phone-layout] .app-titlebar .mobile-menu,
+:root[data-phone-layout] .app-titlebar .header-members {
+  display: flex;
+}
+:root[data-phone-layout] .dm-shell .call-dock {
+  left: 0;
+  width: 100%;
+}
+:root[data-phone-layout] .dm-server-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  font-weight: 650;
+}
+:root[data-phone-layout] .dm-server-shortcut span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-phone-layout] .dm-server-shortcut svg {
+  flex: none;
+}
+:root[data-phone-layout] .dm-conversation-head {
+  height: auto;
+  min-height: 48px;
+  padding: 2px 8px;
+  gap: 6px;
+}
+:root[data-phone-layout] .dm-conversation-head > .icon {
+  min-width: 44px;
+  min-height: 44px;
+}
+:root[data-phone-layout] .dm-info-compact {
+  display: block;
+  text-align: start;
+  margin: 0;
+  padding: 0 12px;
+}
+:root[data-phone-layout] .dm-info-compact summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
+:root[data-phone-layout] .dm-info-compact summary span {
+  float: right;
+  color: var(--muted);
+}
+:root[data-phone-layout] .dm-info-compact .button-row {
+  margin-block: 6px;
+}
+:root[data-phone-layout] .app-titlebar :is(.icon, .header-members),
+:root[data-phone-layout] .history-search-bar button {
+  min-width: 44px;
+  min-height: 44px;
+}
+:root[data-phone-layout] .channel-entry .channel-menu-button {
+  opacity: 1;
+  pointer-events: auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+:root[data-phone-layout] .channel-entry .channel {
+  min-height: 44px;
+  padding-right: 52px;
+}
+:root[data-phone-layout] .history-tools {
+  padding: 2px 8px;
+}
+:root[data-phone-layout] .messages {
+  overflow-anchor: none;
+}
+[data-phone-message-window] [data-preview-pending] {
+  min-height: 1px;
+}
+[data-phone-message-window] [data-message-row]:has([data-preview-pending]) {
+  min-height: var(--measured-message-height, 0px);
+}
+[data-sized-preview] {
+  position: relative;
+}
+[data-sized-preview] > .attachment-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+[data-sized-preview] .attachment-image {
+  width: 100%;
+  height: 100%;
+}
+:root[data-phone-layout] .history-search-bar {
+  margin-bottom: 0;
+}
+:root[data-phone-layout] .history-tools [hidden] {
+  display: none;
+}

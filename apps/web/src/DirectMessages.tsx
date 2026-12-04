@@ -4,7 +4,14 @@ import { PeopleSearch } from "./PeopleSearch";
 import { useAccountDirectory } from "./useAccountDirectory";
 import type { AccountEntry } from "@haunt/browser/account-directory";
 import { openProfile } from "./Profile";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useSwipeBack } from "./useSwipeBack";
 import {
   ArrowLeft,
   Bell,
@@ -404,20 +411,30 @@ export function DirectMessagesHome({
 }
 export function DirectMessageView({
   entry,
+  phone,
+  showOrigin,
   onHome,
   onServer,
 }: {
   entry: DirectMessage;
+  phone: boolean;
+  showOrigin: boolean;
   onHome: () => void;
   onServer: () => void;
 }) {
+  const workspace = useRef<HTMLElement>(null);
+  useSwipeBack(workspace, phone ? onHome : undefined);
   const { binding, dialog } = useDMMenu(entry, () => {});
   const { dmFavorites } = useSyncExternalStore(
     subscribePreferences,
     getPreferences,
   );
   return (
-    <main className="workspace dm-workspace">
+    <main
+      className="workspace dm-workspace"
+      ref={workspace}
+      data-swipe-back={phone ? "" : undefined}
+    >
       <header className="conversation-head dm-conversation-head" {...binding}>
         <button
           className="icon"
@@ -443,10 +460,14 @@ export function DirectMessageView({
                 </button>
               </span>
             ))}{" "}
-            <span>via </span>
-            <button className="dm-origin" onClick={onServer}>
-              {entry.server}
-            </button>
+            {showOrigin && (
+              <>
+                <span>via </span>
+                <button className="dm-origin" onClick={onServer}>
+                  {entry.server}
+                </button>
+              </>
+            )}
           </h1>
           <p>{entry.address}</p>
         </div>
@@ -471,6 +492,8 @@ export function DirectMessageView({
         </button>
       </header>
       <DMInfo
+        key={entry.key}
+        phone={phone}
         instance={entry.instance}
         conversation={entry.conversation.id}
         title={entry.title}

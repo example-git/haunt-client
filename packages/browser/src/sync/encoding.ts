@@ -6,8 +6,8 @@ export function b64(bytes: Uint8Array<ArrayBuffer>): string {
 }
 export function unb64(value: string): Uint8Array<ArrayBuffer> {
   if (!/^[A-Za-z0-9_-]+$/.test(value)) throw Error("Invalid sync encoding.");
-  return Uint8Array.from(
-    atob(value.replace(/-/g, "+").replace(/_/g, "/")),
-    (c) => c.charCodeAt(0),
-  );
+  const decoded = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
 }

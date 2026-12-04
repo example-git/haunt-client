@@ -170,34 +170,48 @@ export function DMInfo({
   instance,
   conversation,
   title,
+  phone,
 }: {
   instance: InstanceClient;
   conversation: string;
   title: string;
+  phone: boolean;
 }) {
   const [purge, setPurge] = useState(false),
     [backup, setBackup] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [security, setSecurity] = useState("Connecting encryption…");
+    [security, setSecurity] = useState({
+      label: "Connecting encryption…",
+      detail: "Connecting encryption…",
+    });
   useEffect(() => {
     let active = true;
-    setSecurity("Connecting encryption…");
     const sync = () => {
       if (!instance.dmEncryption) {
-        setSecurity("This server does not support encrypted DMs yet.");
+        setSecurity({
+          label: "Unencrypted DMs",
+          detail: "This server does not support encrypted DMs yet.",
+        });
         return;
       }
       void instance.dmEncryption
         .sync(conversation)
         .then(() => {
           if (active) {
-            setSecurity("New messages and attachments are end-to-end encrypted.");
+            setSecurity({
+              label: "End-to-end encrypted",
+              detail: "New messages and attachments are end-to-end encrypted.",
+            });
             void instance.syncHistory(conversation);
           }
         })
         .catch((e) => {
-          if (active) setSecurity(friendlyError(e));
+          if (active)
+            setSecurity({
+              label: "Encryption unavailable",
+              detail: friendlyError(e),
+            });
         });
     };
     sync();
@@ -225,19 +239,32 @@ export function DMInfo({
       setBusy(false);
     }
   };
+  const information = (
+    <>
+      <p>
+        DMs stored on <strong>{instance.account.instance.name}</strong> (
+        {new URL(instance.origin).host}). {security.detail} History can
+        disappear during server maintenance or storage failure.
+      </p>
+      <div className="button-row">
+        <button onClick={() => setBackup(true)}>Backup</button>
+        <button onClick={() => setPurge(true)}>Purge old uploads</button>
+      </div>
+    </>
+  );
   return (
     <>
-      <aside className="dm-info">
-        <p>
-          DMs stored on <strong>{instance.account.instance.name}</strong> (
-          {new URL(instance.origin).host}). {security} History can disappear
-          during server maintenance or storage failure.
-        </p>
-        <div className="button-row">
-          <button onClick={() => setBackup(true)}>Backup</button>
-          <button onClick={() => setPurge(true)}>Purge old uploads</button>
-        </div>
-      </aside>
+      {phone ? (
+        <details className="dm-info dm-info-compact">
+          <summary>
+            {security.label}
+            <span>DM details</span>
+          </summary>
+          {information}
+        </details>
+      ) : (
+        <aside className="dm-info">{information}</aside>
+      )}
       <DMStorageWarning instance={instance} />
       {purge && (
         <PurgeDMUploads instance={instance} onClose={() => setPurge(false)} />

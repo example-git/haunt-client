@@ -209,15 +209,16 @@ export async function checkNoiseGate(sender, browser, fixtures, label) {
           if (name === "haunt-noise-gate")
             node.dispatchEvent(new Event("processorerror"));
       });
-      await expect(
-        sender
-          .getByRole("alert")
-          .filter({ hasText: "Noise gate unavailable" })
-          .first(),
-      ).toBeVisible();
-      await expect.poll(() => speechPeak(receiver)).toBeLessThan(0.0001);
-      await sender.getByLabel("Noise gate", { exact: true }).uncheck();
+      // A failed gate blocks the old capture. A replacement opens with the
+      // same gate and threshold and resumes without user input.
       await expect.poll(() => speechPeak(receiver)).toBeGreaterThan(0.01);
+      await sender
+        .getByRole("slider", { name: "Noise gate threshold", exact: true })
+        .press("End");
+      await expect.poll(() => speechPeak(receiver)).toBeLessThan(0.0001);
+      await expect(
+        sender.getByRole("button", { name: "Retry microphone" }),
+      ).toHaveCount(0);
       await close();
       for (const page of [sender, receiver])
         await page

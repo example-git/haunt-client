@@ -121,8 +121,11 @@ export async function checkMobileWeb(browser, fixtures) {
         [250 + i * 16, 350, 2],
       ]);
     await touch("touchEnd", []);
-    await expect.poll(() => page.evaluate(() => visualViewport.scale)).toBe(1);
+    await expect
+      .poll(() => page.evaluate(() => visualViewport.scale))
+      .toBeGreaterThan(1);
     report.pageScale = await page.evaluate(() => visualViewport.scale);
+    await session.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     await page.evaluate(() => {
       const key = "chatxo-client-preferences-v1";
       const prefs = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -171,7 +174,19 @@ export async function checkMobileWeb(browser, fixtures) {
     await page
       .getByRole("button", { name: "Open The Common Room", exact: true })
       .tap();
+    await expect(rail).toBeHidden();
+    await page
+      .getByRole("button", { name: "Show channels", exact: true })
+      .tap();
+    await expect(hideNavigation).toBeVisible();
     await page.setViewportSize({ width: 844, height: 390 });
+    await expect(rail).toBeVisible();
+    await hideNavigation.tap();
+    await expect(rail).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Show channels", exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 820, height: 1180 });
     await expect(page.locator(".server-rail")).toBeVisible();
     await expect(
       page.getByRole("complementary", { name: "Member list" }),
@@ -183,6 +198,23 @@ export async function checkMobileWeb(browser, fixtures) {
     ).toBeHidden();
     report.desktopPreferencePreserved = true;
     await swipe([4, 350], [280, 350]);
+    await page
+      .getByRole("button", { name: "Account settings", exact: true })
+      .tap();
+    const settings = page.getByRole("dialog", { name: "User settings" });
+    const profile = settings.getByRole("button", {
+      name: "Profile",
+      exact: true,
+    });
+    await profile.tap();
+    await expect(settings.getByLabel("Display name")).toBeVisible();
+    await swipe([8, 290], [12, 180]);
+    await expect(
+      settings.getByRole("button", { name: "Back to settings" }),
+    ).toBeVisible();
+    await swipe([8, 290], [132, 296]);
+    await expect(profile).toBeFocused();
+    await settings.getByRole("button", { name: "Close", exact: true }).tap();
     await page
       .getByRole("button", {
         name: "Direct messages and notifications",

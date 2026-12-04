@@ -1,5 +1,6 @@
 import {
   archiveChunkKey,
+  packTextChunk,
   mergeTextChunks,
   validateTextChunk,
   unpackTextChunk,
@@ -105,12 +106,16 @@ export async function syncTextArchive(
       revision: number,
       fingerprint: string,
       sequence?: number,
+      prunedThrough?: number,
     ) => {
       if (!Number.isSafeInteger(sequence) || sequence! < 1)
         throw Error("Invalid archive write sequence.");
       observed = Math.max(observed, sequence!);
       await store.saveArchiveSyncStates([
-        [checkpointKey + ":" + name, { revision, digest: fingerprint }],
+        [
+          checkpointKey + ":" + name,
+          { revision, digest: fingerprint, prunedThrough },
+        ],
         [observedKey, { revision: observed, digest: "" }],
       ]);
     };
@@ -153,6 +158,18 @@ export async function syncTextArchive(
         throw Error(
           "The synced text archive revision moved backwards. Restore the sync server backup before retrying.",
         );
+      if (cloud.evicted) {
+        verified?.add(name);
+        await checkSession();
+        await saveChunkState(
+          name,
+          cloud.revision,
+          "",
+          cloud.sequence,
+          cloud.prunedThrough,
+        );
+        return;
+      }
       if (cloud.unchanged) return;
       if (!cloud.value) throw Error("A synced archive chunk is missing.");
       const chunk = validateTextChunk(cloud.value);
@@ -177,6 +194,7 @@ export async function syncTextArchive(
         cloud.revision,
         await digest(same ? merged.data : chunk.data),
         cloud.sequence,
+        cloud.prunedThrough,
       );
       return merged;
     };
@@ -207,7 +225,7 @@ export async function syncTextArchive(
       for (let attempt = 0; attempt < revisionAttempts; attempt++) {
         let known = await store.archiveSyncState(stateKey(name));
         if (known && verified && !verified.has(name)) {
-          chunk = (await receive(name, known.revision))!;
+          chunk = (await receive(name, known.revision)) ?? chunk;
           known = await store.archiveSyncState(stateKey(name));
         }
         const fingerprint = await digest(chunk.data);
@@ -217,11 +235,37 @@ export async function syncTextArchive(
         }
         await checkSession();
         try {
+          let outgoing = chunk;
+          let newest: number | undefined;
+          if (page.rolling_history) {
+            const rows = await unpackTextChunk(chunk);
+            const kept = rows.filter(
+              (row) =>
+                Date.parse(row.created_at) >
+                (known?.prunedThrough ?? -Infinity),
+            );
+            if (!kept.length && known?.prunedThrough !== undefined) {
+              await store.saveArchiveSyncState(stateKey(name), {
+                ...known,
+                digest: fingerprint,
+              });
+              complete = true;
+              break;
+            }
+            newest = Math.max(
+              0,
+              ...kept.map((row) => Date.parse(row.created_at)),
+            );
+            if (kept.length !== rows.length)
+              outgoing = await packTextChunk(chunk, kept);
+          }
           const result = await service.write(
             session,
-            chunk,
+            outgoing,
             known?.revision ?? 0,
             name,
+            session.backupKey,
+            newest,
           );
           if (result.revision !== (known?.revision ?? 0) + 1)
             throw Error("Invalid archive write revision.");
@@ -230,6 +274,7 @@ export async function syncTextArchive(
             result.revision,
             fingerprint,
             result.sequence,
+            known?.prunedThrough,
           );
           complete = true;
           break;
@@ -239,7 +284,7 @@ export async function syncTextArchive(
           ))
             throw error;
           await waitForRevisionRetry(attempt);
-          chunk = (await receive(name, known?.revision ?? 0))!;
+          chunk = (await receive(name, known?.revision ?? 0)) ?? chunk;
           if (
             (await store.archiveSyncState(stateKey(name)))?.digest ===
             (await digest(chunk.data))

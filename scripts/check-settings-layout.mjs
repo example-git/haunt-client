@@ -85,43 +85,51 @@ export async function checkSettingsLayout(page, label) {
   }
   await noOverflow();
   await page.setViewportSize({ width: 390, height: 844 });
+  const back = dialog.getByRole("button", {
+    name: "Back to settings",
+    exact: true,
+  });
+  if (await back.isVisible()) await back.click();
+  await expect(nav).toBeVisible();
+  await expect(content).toBeHidden();
+  assert.deepEqual(await dialog.boundingBox(), {
+    x: 0,
+    y: 0,
+    width: 390,
+    height: 844,
+  });
   await expect(
-    nav.getByRole("button", { name: "Browse settings", exact: true }),
-  ).toBeVisible();
-  await noOverflow();
+    dialog.getByRole("button", { name: "Expand settings" }),
+  ).toBeHidden();
   await page.screenshot({ path: `test-results/settings-${label}-mobile.png` });
-  const compactMobile = await dialog.boundingBox();
-  await dialog
-    .getByRole("button", { name: "Expand settings", exact: true })
-    .click();
-  const expandedMobile = await dialog.boundingBox();
+  await nav.getByLabel("Search settings", { exact: true }).fill("appearance");
+  await nav.getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(nav).toBeHidden();
+  await expect(content.locator(".appearance-settings")).toBeVisible();
+  const options = dialog.locator('.settings-layout[data-phone-view="detail"]');
+  assert.deepEqual(await options.boundingBox(), await dialog.boundingBox());
+  await expect(dialog.locator(".dialog-head")).toHaveCount(0);
+  assert.equal(await content.evaluate((element) => element.scrollTop), 0);
+  const backPosition = await back.boundingBox();
   assert(
-    expandedMobile.width > compactMobile.width &&
-      expandedMobile.height > compactMobile.height,
+    backPosition.y + backPosition.height <= (await content.boundingBox()).y,
   );
-  await dialog
-    .getByRole("button", { name: "Restore settings size", exact: true })
-    .click();
   await content.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
-  await nav
-    .getByRole("button", { name: "Browse settings", exact: true })
-    .click();
-  await nav.getByLabel("Search settings", { exact: true }).fill("appearance");
-  await nav.getByRole("button", { name: "Appearance", exact: true }).click();
-  await expect(
-    nav.getByRole("button", { name: "Browse settings", exact: true }),
-  ).toHaveAttribute("aria-expanded", "false");
-  await expect(content.locator(".appearance-settings")).toBeVisible();
-  assert.equal(await content.evaluate((element) => element.scrollTop), 0);
+  assert((await content.evaluate((element) => element.scrollTop)) > 0);
+  assert.deepEqual(await back.boundingBox(), backPosition);
+  await content.evaluate((element) => {
+    element.scrollTop = 0;
+  });
   await noOverflow();
   await page.screenshot({
     path: `test-results/settings-${label}-mobile-appearance.png`,
   });
-  await nav
-    .getByRole("button", { name: "Browse settings", exact: true })
-    .click();
+  await back.click();
+  await expect(
+    nav.getByRole("button", { name: "Appearance", exact: true }),
+  ).toBeFocused();
   await nav.getByLabel("Search settings", { exact: true }).fill("speech");
   await nav
     .getByRole("button", { name: "Text to speech", exact: true })

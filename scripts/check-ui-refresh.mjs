@@ -65,13 +65,19 @@ export async function checkUIRefresh(browser, fixtures) {
       .getByRole("navigation", { name: "Server settings sections" })
       .getByRole("button", { name, exact: true })
       .click();
-  const close = (page) =>
-    page.getByRole("button", { name: "Close", exact: true }).click();
+  const close = async (page) => {
+    const back = page.getByRole("button", {
+      name: "Back to settings",
+      exact: true,
+    });
+    if (await back.isVisible()) await back.click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+  };
   const searchFocus = async (page) => {
     const search = page.getByRole("searchbox", { name: "Search settings" });
     if (!(await search.isVisible()))
       await page
-        .getByRole("button", { name: "Browse settings", exact: true })
+        .getByRole("button", { name: "Back to settings", exact: true })
         .click();
     await search.click();
     await expect(search).toHaveCSS("outline-style", "none");
@@ -105,7 +111,7 @@ export async function checkUIRefresh(browser, fixtures) {
         .isVisible())
     )
       await page
-        .getByRole("button", { name: "Browse settings", exact: true })
+        .getByRole("button", { name: "Back to settings", exact: true })
         .click();
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
   };

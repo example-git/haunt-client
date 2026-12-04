@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePhoneLayout } from "./mobile-web";
 
 type Panel = "navigation" | "members";
 
@@ -12,9 +13,16 @@ export function useMobilePanels({
   membersAvailable: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [mobile, setMobile] = useState(
+  const phone = usePhoneLayout();
+  const [narrow, setNarrow] = useState(
     () => matchMedia("(max-width: 720px)").matches,
   );
+  const mobile = phone || narrow;
+  useLayoutEffect(() => {
+    const documentRoot = root.current?.ownerDocument.documentElement;
+    documentRoot?.toggleAttribute("data-drawer-layout", mobile);
+    return () => documentRoot?.removeAttribute("data-drawer-layout");
+  }, [mobile]);
   const [membersOpen, setMembers] = useState(false);
   const [dragging, setDragging] = useState<Panel>();
   const current = useRef({ navigationOpen, membersOpen, membersAvailable });
@@ -29,13 +37,15 @@ export function useMobilePanels({
   useEffect(() => {
     const query = matchMedia("(max-width: 720px)");
     const changed = () => {
-      setMobile(query.matches);
-      setMembers(false);
-      setNavigationOpen(false);
+      setNarrow(query.matches);
     };
     query.addEventListener("change", changed);
     return () => query.removeEventListener("change", changed);
-  }, [setNavigationOpen]);
+  }, []);
+  useEffect(() => {
+    setMembers(false);
+    setNavigationOpen(false);
+  }, [mobile, setNavigationOpen]);
   useEffect(() => {
     const element = root.current;
     if (!mobile || !element) return;
@@ -79,7 +89,13 @@ export function useMobilePanels({
             : state.membersAvailable && touch.clientX >= window.innerWidth - 28
               ? "members"
               : undefined;
-      if (!panel) return;
+      if (
+        !panel ||
+        (panel === "navigation" &&
+          !state.navigationOpen &&
+          target.closest("[data-swipe-back]"))
+      )
+        return;
       const open =
         panel === "navigation" ? state.navigationOpen : state.membersOpen;
       gesture = {
@@ -159,5 +175,5 @@ export function useMobilePanels({
       reset();
     };
   }, [mobile, setNavigationOpen]);
-  return { root, mobile, membersOpen, setMembersOpen, dragging };
+  return { root, phone, mobile, membersOpen, setMembersOpen, dragging };
 }

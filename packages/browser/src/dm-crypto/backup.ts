@@ -17,6 +17,11 @@ export interface Recovery {
   delivered: { key: [string, string]; value: string }[];
   messages: { scope: string; items: Message[] }[];
 }
+export interface HistoryCollector {
+  message(scope: string, row: Message): void;
+  decoded(row: Recovery["decoded"][number]): void;
+  image(row: Recovery["images"][number]): void;
+}
 const maximum = 16 * 1024 * 1024;
 const validScope = (scope: unknown): scope is string => {
   if (typeof scope !== "string" || scope.length > 512) return false;
@@ -37,6 +42,7 @@ const validScope = (scope: unknown): scope is string => {
 export async function exportDMRecovery(
   store: IndexedDBStore,
   allowedScopes?: ReadonlySet<string>,
+  history?: false | HistoryCollector,
 ): Promise<string | undefined> {
   const db = await cryptoDB(),
     scopes = await db.getAllKeys("accounts"),
@@ -50,6 +56,7 @@ export async function exportDMRecovery(
     };
   let measured = 0;
   const accountSize = (v: unknown) => {
+    if (history !== undefined) return;
     measured += JSON.stringify(v).length;
     if (measured > maximum)
       throw Error(
@@ -74,7 +81,35 @@ export async function exportDMRecovery(
           accountSize(state);
           out.accounts.push({ scope, state });
         }
+        if (history !== false) {
+          const all: Message[] = [];
+          const conversations = new Set([
+            ...Object.keys(a.groups),
+            ...out.accounts
+              .filter((v) => v.scope === scope)
+              .flatMap((v) => Object.keys(v.state.groups)),
+          ]);
+          for (const conversation of conversations) {
+            let before: number | undefined;
+            for (;;) {
+              const page = await store.messages(scope, conversation, {
+                before,
+                limit: 1000,
+              });
+              if (history)
+                for (const item of page) history.message(scope, item);
+              else {
+                for (const item of page) accountSize(item);
+                all.push(...page);
+              }
+              if (page.length < 1000) break;
+              before = page[0].seq;
+            }
+          }
+          if (!history) out.messages.push({ scope, items: all });
+        }
         for (const name of ["decoded", "images", "delivered"] as const) {
+          if (history === false && name !== "delivered") continue;
           let cursor = await db
             .transaction(name)
             .store.openCursor(
@@ -82,45 +117,43 @@ export async function exportDMRecovery(
             );
           while (cursor) {
             accountSize(cursor.value);
-            (out[name] as { key: [string, string]; value: unknown }[]).push({
-              key: cursor.key,
-              value: cursor.value,
-            });
+            if (history && name === "decoded")
+              history.decoded({
+                key: cursor.key,
+                value: cursor.value as PlainPayload,
+              });
+            else if (history && name === "images")
+              history.image({
+                key: cursor.key,
+                value: cursor.value as SecretImage,
+              });
+            else
+              (out[name] as { key: [string, string]; value: unknown }[]).push({
+                key: cursor.key,
+                value: cursor.value,
+              });
             cursor = await cursor.continue();
           }
         }
-        const all: Message[] = [];
-        const conversations = new Set([
-          ...Object.keys(a.groups),
-          ...out.accounts
-            .filter((v) => v.scope === scope)
-            .flatMap((v) => Object.keys(v.state.groups)),
-        ]);
-        for (const conversation of conversations) {
-          let before: number | undefined;
-          for (;;) {
-            const page = await store.messages(scope, conversation, {
-              before,
-              limit: 1000,
-            });
-            for (const item of page) accountSize(item);
-            all.push(...page);
-            if (page.length < 1000) break;
-            before = page[0].seq;
-          }
-        }
-        out.messages.push({ scope, items: all });
       });
   if (!out.accounts.length) return undefined;
   const encoded = JSON.stringify(out);
-  if (encoded.length > maximum)
+  if (history !== undefined && encoded.length > 100 * 1024 * 1024 - 16)
+    throw Error(
+      "DM encryption and delivery state exceeds the sync storage limit.",
+    );
+  if (history === undefined && encoded.length > maximum)
     throw Error(
       "DM recovery data exceeds 16 MiB. Export large conversations separately before creating this client backup.",
     );
   return encoded;
 }
-export async function validateDMRecovery(raw: string): Promise<Recovery> {
-  if (raw.length > maximum) throw Error("DM recovery data is too large");
+export async function validateDMRecovery(
+  raw: string,
+  historyScopes?: ReadonlySet<string>,
+  limit = maximum,
+): Promise<Recovery> {
+  if (raw.length > limit) throw Error("DM recovery data is too large");
   const value = JSON.parse(raw) as Recovery;
   if (
     value?.version !== 1 ||
@@ -188,7 +221,9 @@ export async function validateDMRecovery(raw: string): Promise<Recovery> {
     )
       throw Error("Invalid DM recovery entry");
   }
-  const scopes = new Set(value.accounts.map((a) => a.scope));
+  if (historyScopes && value.accounts.length)
+    throw Error("Invalid account state in DM history.");
+  const scopes = historyScopes ?? new Set(value.accounts.map((a) => a.scope));
   for (const item of value.decoded) {
     validatePlain(item.value);
     if (
@@ -215,6 +250,7 @@ export async function validateDMRecovery(raw: string): Promise<Recovery> {
   for (const batch of value.messages) {
     if (
       !validScope(batch.scope) ||
+      !scopes.has(batch.scope) ||
       !Array.isArray(batch.items) ||
       batch.items.length > 100000
     )
@@ -248,8 +284,13 @@ export async function validateDMRecovery(raw: string): Promise<Recovery> {
   }
   return value;
 }
-export async function importDMRecovery(raw: string, store: IndexedDBStore) {
-  const value = await validateDMRecovery(raw),
+export async function importDMRecovery(
+  raw: string,
+  store: IndexedDBStore,
+  historyScopes?: ReadonlySet<string>,
+  limit = maximum,
+) {
+  const value = await validateDMRecovery(raw, historyScopes, limit),
     db = await cryptoDB();
   for (const { scope, state } of value.accounts)
     await cryptoLock(scope, async () => {

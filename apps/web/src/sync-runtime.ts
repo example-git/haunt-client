@@ -1,6 +1,12 @@
 import { SyncEngine, SyncConflict } from "@haunt/browser/sync/engine";
 import { multiServerClient } from "@haunt/browser/client-context";
-import { open, seal, serverScope, version } from "@haunt/browser/sync/crypto";
+import {
+  open,
+  seal,
+  syncBaselineBytes,
+  serverScope,
+  version,
+} from "@haunt/browser/sync/crypto";
 import {
   finishRevocations,
   queueRevocation,
@@ -14,6 +20,11 @@ import {
   type Session,
 } from "@haunt/browser/sync/service";
 import { applySyncBackup, collectSyncBackup } from "./sync-backup";
+import {
+  collectDMBuckets,
+  syncDMHistory,
+} from "@haunt/browser/sync/dm-history";
+import type { ClientBackup } from "@haunt/core";
 import { syncTextArchive } from "@haunt/browser/sync/text-archive";
 import { client, messageStore } from "./runtime";
 
@@ -127,9 +138,43 @@ export async function enableSync(session: Session, force = false) {
   await saveSession(session);
   const service = new SyncService(session.issuer, session.portal);
   const scoped = session.scope === "full" ? undefined : session.origin;
+  const config = await service.archiveChanges(session, 0, 0);
+  function historyFor(target: Session, origin?: string) {
+    let rows: ReturnType<typeof collectDMBuckets> | undefined;
+    return {
+      capture: (includeHistory = true) => {
+        rows =
+          config.rolling_history && includeHistory
+            ? collectDMBuckets()
+            : undefined;
+        return collectSyncBackup(
+          origin,
+          rows ?? (config.rolling_history ? false : undefined),
+        );
+      },
+      sync: config.rolling_history
+        ? (
+            api: SyncService,
+            backup: ClientBackup,
+            force: boolean,
+            choice?: "local" | "cloud",
+          ) =>
+            syncDMHistory(
+              target,
+              api,
+              messageStore,
+              backup,
+              rows,
+              force,
+              choice,
+            )
+        : undefined,
+    };
+  }
+  const history = historyFor(session, scoped);
   engine = new SyncEngine(
     session,
-    () => collectSyncBackup(scoped),
+    history.capture,
     (value) => applySyncBackup(value, scoped),
     fullClient
       ? async (_service, _session, backup, force, choice, choiceScope) => {
@@ -163,9 +208,10 @@ export async function enableSync(session: Session, force = false) {
                   JSON.stringify([a.instance.instance_id, a.login.user.id]),
                 ),
             );
+            const childHistory = historyFor(child, target);
             const childEngine = new SyncEngine(
               child,
-              () => collectSyncBackup(target),
+              childHistory.capture,
               (value) => applySyncBackup(value, target),
               undefined,
               async (value) => {
@@ -174,6 +220,7 @@ export async function enableSync(session: Session, force = false) {
                   session.serverBaselines[name] = value.baseline;
                 await saveSession(session, false);
               },
+              childHistory.sync,
             );
             await childEngine.sync(choice, force, choiceScope);
             warnings.push(...childEngine.warnings);
@@ -194,6 +241,8 @@ export async function enableSync(session: Session, force = false) {
           return warnings;
         }
       : undefined,
+    undefined,
+    history.sync,
   );
   update({ session });
   if (timer) clearInterval(timer);
@@ -285,7 +334,7 @@ export async function changeSyncSecrets(
         local: Record<string, unknown>;
         remote: Record<string, unknown>;
         revision: number;
-      }>(oldKey, ciphertext, historyAAD(scope));
+      }>(oldKey, ciphertext, historyAAD(scope), syncBaselineBytes);
       if (!Number.isSafeInteger(value.revision))
         throw Error(
           "Invalid local merge history; secret change completed but resync needs attention.",
@@ -294,6 +343,7 @@ export async function changeSyncSecrets(
         newKey,
         { ...value, revision: value.revision + 1 },
         historyAAD(scope),
+        syncBaselineBytes,
       );
     }
     if (current.baseline)

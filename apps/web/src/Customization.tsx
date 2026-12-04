@@ -4,7 +4,7 @@ import { canInChannel, Permission } from "./Permissions";
 import { UserName } from "./UserName";
 import { AudioPluginsAdmin } from "./AudioPluginsAdmin";
 import { ServerExtensionsAdmin } from "./ServerExtensionsAdmin";
-import { SettingsNavigation } from "./SettingsNavigation";
+import { SettingsDialog } from "./SettingsNavigation";
 import { useServerMenu, MenuLoadStatus, ServerMenuPage } from "./ServerMenus";
 import { ServerConfiguration, StorageSettings } from "./ServerConfiguration";
 import {
@@ -31,7 +31,7 @@ import {
   type Schemas,
   type Channel,
 } from "@haunt/core";
-import { Modal, ErrorNotice } from "./App";
+import { ErrorNotice } from "./App";
 import { Avatar, displayName, useArt } from "./People";
 
 type Role = Schemas["IdentityRole"];
@@ -256,10 +256,9 @@ function ArtEditor({
         {kind === "banner"
           ? "GIF dimensions: up to 2048 × 1024."
           : "GIF dimensions: up to 1024 × 1024."}{" "}
-        Static images are cropped:
         {kind === "banner"
-          ? "Wide images work best. The preview uses a centered 3:1 crop."
-          : "Your image will use a centered square crop."}
+          ? "Wide images work best. Static banners use a centered 3:1 crop."
+          : "Static images use a centered square crop."}
       </small>
       <Status action={action} />
     </section>
@@ -381,35 +380,20 @@ export function ChannelSettings({
         ...(channel ? [{ id: "permissions", label: "Permissions" }] : []),
       ];
   return (
-    <Modal
+    <SettingsDialog
       title={channel ? `Channel settings · ${channel.name}` : "Create channel"}
       onClose={onClose}
-      settings
-      className="channel-settings-dialog"
+      kind="channel"
+      scope={instance.account.instance.name}
+      initialSection={initialTab}
+      selected={dynamic ? page?.id : tab}
+      items={tabs.map(({ id, label }) => [id, label] as const)}
+      onSelect={setTab}
     >
-      <MenuLoadStatus
-        state={dynamic ? serverMenu : { ...serverMenu, supported: false }}
-      />
-      {tabs.length > 1 && (
-        <nav
-          className="channel-settings-tabs"
-          aria-label="Channel settings sections"
-        >
-          {tabs.map((p) => (
-            <button
-              type="button"
-              key={p.id}
-              aria-current={
-                p.id === (dynamic ? page?.id : tab) ? "page" : undefined
-              }
-              onClick={() => setTab(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </nav>
-      )}
       <div className="settings-content" key={dynamic ? page?.id : tab}>
+        <MenuLoadStatus
+          state={dynamic ? serverMenu : { ...serverMenu, supported: false }}
+        />
         {dynamic && page && (
           <ServerMenuPage
             instance={instance}
@@ -579,7 +563,7 @@ export function ChannelSettings({
           </>
         ) : null}
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }
 function ChannelPermissions({
@@ -696,7 +680,7 @@ function ChannelPermissions({
 export function ServerSettings({
   instance,
   onClose,
-  initialTab = "overview",
+  initialTab,
   initialMemberID,
 }: {
   instance: InstanceClient;
@@ -747,8 +731,9 @@ export function ServerSettings({
     [creating, setCreating] = useState(false);
   const info = instance.account.instance,
     action = useAction();
-  const selectedID = tabs.some(([id]) => id === selectedTab)
-    ? selectedTab
+  const desiredTab = selectedTab ?? "overview";
+  const selectedID = tabs.some(([id]) => id === desiredTab)
+    ? desiredTab
     : tabs[0]?.[0];
   const page = serverMenu.menu?.pages.find((p) => p.id === selectedID);
   const tab = serverMenu.supported ? page?.builtin : selectedID;
@@ -764,135 +749,133 @@ export function ServerSettings({
       />
     );
   return (
-    <Modal title="Server settings" onClose={onClose} wide settings>
-      <div className="settings-layout">
-        <SettingsNavigation
-          kind="server"
-          scope={info.name}
-          selected={selectedID}
-          items={tabs.map(([id, label]) => [id, label] as const)}
-          onSelect={setTab}
-        />
-        <div className="settings-content" key={selectedID}>
-          <MenuLoadStatus state={serverMenu} />
-          {page && <ServerMenuPage instance={instance} page={page} />}
-          {tab === "ai-connections" && <AIConnections instance={instance} />}
-          {tab === "configuration" && (
-            <ServerConfiguration instance={instance} />
-          )}
-          {tab === "storage" && <StorageSettings instance={instance} />}
-          {tab === "audio-plugins" && <AudioPluginsAdmin instance={instance} />}
-          {tab === "server-extensions" && (
-            <ServerExtensionsAdmin
-              key={`${instance.scope}:${page?.extension_id ?? ""}`}
-              instance={instance}
-              extensionID={page?.extension_id}
-              onReload={serverMenu.retry}
-            />
-          )}
-          {tab === "bans" && <BanManager instance={instance} />}
-          {tab === "audit" && <AuditLog instance={instance} />}
-          {tab === "emojis" && <EmojiSettings instance={instance} />}
-          {tab === "overview" && (
-            <>
-              <form
-                className="form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const data = new FormData(e.currentTarget);
-                  void action.run(async () => {
-                    await unwrap(
-                      instance.http.PUT("/api/v1/instance/settings", {
-                        body: {
-                          name: String(data.get("name")),
-                          description: String(data.get("description")),
-                          accent_color: String(data.get("accent_color")),
-                        },
-                      }),
-                    );
-                    await instance.refreshAfterChange();
-                  }, "Server settings saved.");
-                }}
-              >
-                <h3>Server identity</h3>
-                <label>
-                  Server name
-                  <input
-                    name="name"
-                    required
-                    maxLength={100}
-                    defaultValue={info.name}
-                  />
-                </label>
-                <label>
-                  Server description
-                  <textarea
-                    name="description"
-                    aria-label="Server description"
-                    maxLength={1000}
-                    rows={3}
-                    defaultValue={info.description ?? ""}
-                  />
-                </label>
-                <label>
-                  Server accent color
-                  <input
-                    type="color"
-                    name="accent_color"
-                    defaultValue={info.accent_color ?? "#77d9b0"}
-                  />
-                </label>
-                <Status action={action} />
-                <button className="primary" disabled={action.busy}>
-                  Save server settings
-                </button>
-              </form>
-              <ArtEditor instance={instance} kind="icon" />
-              <ArtEditor instance={instance} kind="banner" />
-            </>
-          )}
-          {tab === "channels" && (
-            <>
-              <div className="panel-title">
-                <h3>Channels</h3>
-                <button className="secondary" onClick={() => setCreating(true)}>
-                  <Plus size={16} /> Create channel
-                </button>
-              </div>
-              <div className="settings-list">
-                {instance.snapshot.channels
-                  .filter((c) =>
-                    canInChannel(instance, c.id, Permission.ManageChannels),
-                  )
-                  .map((c) => (
-                    <button
-                      key={c.id}
-                      className="settings-list-row"
-                      onClick={() => setEditing(c)}
-                    >
-                      <span>
-                        <strong>{c.name}</strong>
-                        <small>
-                          {c.kind}
-                          {c.category_id
-                            ? ` · ${instance.snapshot.categories.find((v) => v.id === c.category_id)?.name ?? "Category"}`
-                            : ""}
-                        </small>
-                      </span>
-                      <Settings size={17} />
-                    </button>
-                  ))}
-              </div>
-              <CategoryManager instance={instance} />
-            </>
-          )}
-          {tab === "roles" && <RoleManager instance={instance} />}
-          {tab === "members" && (
-            <MemberManager instance={instance} initialID={initialMemberID} />
-          )}
-        </div>
+    <SettingsDialog
+      title="Server settings"
+      onClose={onClose}
+      initialSection={selectedTab}
+      kind="server"
+      scope={info.name}
+      selected={selectedID}
+      items={tabs.map(([id, label]) => [id, label] as const)}
+      onSelect={setTab}
+    >
+      <div className="settings-content" key={selectedID}>
+        <MenuLoadStatus state={serverMenu} />
+        {page && <ServerMenuPage instance={instance} page={page} />}
+        {tab === "ai-connections" && <AIConnections instance={instance} />}
+        {tab === "configuration" && <ServerConfiguration instance={instance} />}
+        {tab === "storage" && <StorageSettings instance={instance} />}
+        {tab === "audio-plugins" && <AudioPluginsAdmin instance={instance} />}
+        {tab === "server-extensions" && (
+          <ServerExtensionsAdmin
+            key={`${instance.scope}:${page?.extension_id ?? ""}`}
+            instance={instance}
+            extensionID={page?.extension_id}
+            onReload={serverMenu.retry}
+          />
+        )}
+        {tab === "bans" && <BanManager instance={instance} />}
+        {tab === "audit" && <AuditLog instance={instance} />}
+        {tab === "emojis" && <EmojiSettings instance={instance} />}
+        {tab === "overview" && (
+          <>
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                void action.run(async () => {
+                  await unwrap(
+                    instance.http.PUT("/api/v1/instance/settings", {
+                      body: {
+                        name: String(data.get("name")),
+                        description: String(data.get("description")),
+                        accent_color: String(data.get("accent_color")),
+                      },
+                    }),
+                  );
+                  await instance.refreshAfterChange();
+                }, "Server settings saved.");
+              }}
+            >
+              <h3>Server identity</h3>
+              <label>
+                Server name
+                <input
+                  name="name"
+                  required
+                  maxLength={100}
+                  defaultValue={info.name}
+                />
+              </label>
+              <label>
+                Server description
+                <textarea
+                  name="description"
+                  aria-label="Server description"
+                  maxLength={1000}
+                  rows={3}
+                  defaultValue={info.description ?? ""}
+                />
+              </label>
+              <label>
+                Server accent color
+                <input
+                  type="color"
+                  name="accent_color"
+                  defaultValue={info.accent_color ?? "#77d9b0"}
+                />
+              </label>
+              <Status action={action} />
+              <button className="primary" disabled={action.busy}>
+                Save server settings
+              </button>
+            </form>
+            <ArtEditor instance={instance} kind="icon" />
+            <ArtEditor instance={instance} kind="banner" />
+          </>
+        )}
+        {tab === "channels" && (
+          <>
+            <div className="panel-title">
+              <h3>Channels</h3>
+              <button className="secondary" onClick={() => setCreating(true)}>
+                <Plus size={16} /> Create channel
+              </button>
+            </div>
+            <div className="settings-list">
+              {instance.snapshot.channels
+                .filter((c) =>
+                  canInChannel(instance, c.id, Permission.ManageChannels),
+                )
+                .map((c) => (
+                  <button
+                    key={c.id}
+                    className="settings-list-row"
+                    onClick={() => setEditing(c)}
+                  >
+                    <span>
+                      <strong>{c.name}</strong>
+                      <small>
+                        {c.kind}
+                        {c.category_id
+                          ? ` · ${instance.snapshot.categories.find((v) => v.id === c.category_id)?.name ?? "Category"}`
+                          : ""}
+                      </small>
+                    </span>
+                    <Settings size={17} />
+                  </button>
+                ))}
+            </div>
+            <CategoryManager instance={instance} />
+          </>
+        )}
+        {tab === "roles" && <RoleManager instance={instance} />}
+        {tab === "members" && (
+          <MemberManager instance={instance} initialID={initialMemberID} />
+        )}
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }
 function CategoryManager({ instance }: { instance: InstanceClient }) {

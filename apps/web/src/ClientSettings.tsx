@@ -15,7 +15,7 @@ import { SyncPanel } from "./SyncPanel";
 import { multiServerClient } from "@haunt/browser/client-context";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { NarratorSettings } from "./NarratorSettings";
-import { SettingsNavigation } from "./SettingsNavigation";
+import { SettingsDialog } from "./SettingsNavigation";
 import { MicrophoneMeter } from "./MicrophoneMeter";
 import { NoiseControls, useAudioPlugins } from "./NoiseControls";
 import { pluginSelection } from "@haunt/browser/audio-plugins/preferences";
@@ -63,7 +63,7 @@ import {
   notificationTestActive,
   subscribeNotificationTest,
 } from "@haunt/browser/notification-test-state";
-import { ErrorNotice, Modal } from "./App";
+import { ErrorNotice } from "./App";
 import type { Call } from "@haunt/browser/media/call";
 const ruleOptions = (
   <>
@@ -318,7 +318,7 @@ export function ClientSettings({
   instances,
   call,
   onClose,
-  initialTab = "notifications",
+  initialTab,
   onTabChange,
 }: {
   instances: InstanceClient[];
@@ -327,39 +327,37 @@ export function ClientSettings({
   initialTab?: string;
   onTabChange?: (tab: string) => void;
 }) {
-  const [selectedTab, setTab] = useState(initialTab);
+  const [selectedTab, setTab] = useState(initialTab ?? "notifications");
   const plugins = useAudioPlugins(instances[0]);
   const tab =
     selectedTab === "audio-plugins" && !plugins.length
       ? "devices"
       : selectedTab;
   return (
-    <Modal title="User settings" onClose={onClose} wide settings>
-      <div className="settings-layout">
-        <SettingsNavigation
-          kind="device"
-          scope="This device"
-          selected={tab}
-          items={clientSettingsTabs
-            .filter(
-              ([id]) => id !== "updates" || !!window.hauntDesktop?.updates,
-            )
-            .filter(([id]) => id !== "audio-plugins" || plugins.length > 0)}
-          onSelect={(id) => {
-            setTab(id);
-            onTabChange?.(id);
-          }}
+    <SettingsDialog
+      title="User settings"
+      onClose={onClose}
+      initialSection={initialTab}
+      kind="device"
+      scope="This device"
+      selected={tab}
+      items={clientSettingsTabs
+        .filter(([id]) => id !== "updates" || !!window.hauntDesktop?.updates)
+        .filter(([id]) => id !== "audio-plugins" || plugins.length > 0)}
+      onSelect={(id) => {
+        setTab(id);
+        onTabChange?.(id);
+      }}
+    >
+      <div className="settings-content" key={tab}>
+        <ClientSettingsContent
+          key={tab}
+          instances={instances}
+          tab={tab}
+          call={call}
         />
-        <div className="settings-content" key={tab}>
-          <ClientSettingsContent
-            key={tab}
-            instances={instances}
-            tab={tab}
-            call={call}
-          />
-        </div>
       </div>
-    </Modal>
+    </SettingsDialog>
   );
 }
 export function ClientSettingsContent({

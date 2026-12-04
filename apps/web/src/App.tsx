@@ -32,6 +32,9 @@ import {
   type DesktopLink,
 } from "@haunt/browser/deep-links";
 import { UserName } from "./UserName";
+import { Modal, MenuSurface } from "./Modal";
+export { Modal } from "./Modal";
+import { usePhoneLayout } from "./mobile-web";
 import { useMobilePanels } from "./useMobilePanels";
 import { PanelResize, usePanelWidths } from "./PanelResize";
 import { VoiceReconnectBanner } from "./VoiceReconnect";
@@ -45,6 +48,7 @@ import {
 } from "@haunt/browser/message-dates";
 import { SyncHealthNotice } from "./SyncHealthNotice";
 import { DesktopDownload } from "./DesktopDownload";
+import { HomeScreenShortcut } from "./HomeScreenShortcut";
 import { DesktopCallBridge } from "./DesktopCalls";
 import { resumeSync, subscribeSync, syncStatus } from "./sync-runtime";
 import {
@@ -123,6 +127,7 @@ import {
 } from "@haunt/browser/notification-test-state";
 import { BRAND_NAME, brandAsset } from "@haunt/browser/brand";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -138,10 +143,10 @@ import { createPortal } from "react-dom";
 import {
   Reply,
   Trash2,
-  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Hash,
   Headphones,
   LogOut,
@@ -154,8 +159,6 @@ import {
   Users,
   X,
   MoreHorizontal,
-  Maximize2,
-  Minimize2,
 } from "lucide-react";
 import {
   friendlyError,
@@ -190,77 +193,9 @@ import {
 
 const noSubscription = () => () => {};
 const noCallSnapshot = () => undefined;
+const standaloneWeb = import.meta.env.MODE === "standalone";
+const refreshLabel = standaloneWeb ? "Refresh client" : "Refresh conversations";
 
-export function Modal({
-  title,
-  onClose,
-  children,
-  wide = false,
-  settings = false,
-  className,
-}: {
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  wide?: boolean;
-  settings?: boolean;
-  className?: string;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    dialog.current?.showModal();
-    return () => dialog.current?.close();
-  }, []);
-  return (
-    <dialog
-      aria-label={title}
-      className={
-        [
-          className,
-          wide && "wide-dialog",
-          settings && "settings-dialog",
-          expanded && "settings-expanded",
-        ]
-          .filter(Boolean)
-          .join(" ") || undefined
-      }
-      ref={dialog}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
-    >
-      <div className="dialog-head">
-        <h2>
-          {settings && <Settings size={18} aria-hidden="true" />}
-          {title}
-        </h2>
-        <div className={settings ? "settings-dialog-actions" : undefined}>
-          {settings && (
-            <button
-              className="icon"
-              aria-label={
-                expanded ? "Restore settings size" : "Expand settings"
-              }
-              title={expanded ? "Restore size" : "Expand"}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-            </button>
-          )}
-          <button className="icon" aria-label="Close" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </div>
-      </div>
-      {children}
-    </dialog>
-  );
-}
 export function ErrorNotice({ error }: { error?: string }) {
   return error ? (
     <div className="error" role="alert">
@@ -289,7 +224,7 @@ function ServerButton({
     ),
   );
   const menu = useContextMenu();
-  const [settings, setSettings] = useState<string>(),
+  const [settings, setSettings] = useState<{ tab?: string }>(),
     [notificationsOpen, setNotificationsOpen] = useState(false);
   const [linkError, setLinkError] = useState("");
   return (
@@ -297,7 +232,7 @@ function ServerButton({
       {settings && (
         <ServerSettings
           instance={instance}
-          initialTab={settings}
+          initialTab={settings.tab}
           onClose={() => setSettings(undefined)}
         />
       )}
@@ -309,6 +244,7 @@ function ServerButton({
       {notificationsOpen && (
         <Modal
           title="Server notifications"
+          phonePage
           onClose={() => setNotificationsOpen(false)}
         >
           <NotificationRules instance={instance} />
@@ -330,10 +266,10 @@ function ServerButton({
             </MenuAction>
             <ServerMenuEntries
               instance={instance}
-              onSelect={setSettings}
+              onSelect={(tab) => setSettings({ tab })}
               fallback={
                 canManageServer(instance) && (
-                  <MenuAction onClick={() => setSettings("overview")}>
+                  <MenuAction onClick={() => setSettings({})}>
                     Server settings
                   </MenuAction>
                 )
@@ -489,9 +425,13 @@ export function App() {
   const joiningCall = useRef(false);
 
   const [settingsInstance, setSettingsInstance] = useState<InstanceClient>(),
-    [settingsTab, setSettingsTab] = useState("notifications");
+    [settingsTab, setSettingsTab] = useState<string>();
   const [clientSettings, setClientSettings] = useState(false);
   const [view, setView] = useState<"home" | "server" | "dm">("home");
+  const lastServer = useRef("");
+  useEffect(() => {
+    if (view === "server" && selected) lastServer.current = selected;
+  }, [view, selected]);
   const [direct, setDirect] = useState<{ scope: string; id: string }>();
   const [instances, setInstances] = useState(() => [
     ...client.instances.values(),
@@ -509,6 +449,8 @@ export function App() {
     view === "dm" && direct
       ? directMessages.find((e) => e.key === dmKey(direct.scope, direct.id))
       : undefined;
+  const returnServer =
+    activeDM && (client.instances.get(lastServer.current) ?? activeDM.instance);
   const openDM = (target: InstanceClient, id: string) => {
     setNavigationOpen(false);
     setSelected(target.account.instance.instance_id);
@@ -519,10 +461,10 @@ export function App() {
   };
   const openDMEntry = (entry: DirectMessage) =>
     openDM(entry.instance, entry.conversation.id);
-  const openHome = () => {
+  const openHome = useCallback(() => {
     setNavigationOpen(false);
     setView("home");
-  };
+  }, []);
   const pings = useSyncExternalStore(
     notifications.subscribe,
     notifications.getSnapshot,
@@ -833,6 +775,22 @@ export function App() {
     setNavigationOpen,
     membersAvailable: view === "server" && !!instance,
   });
+  const openServer = (target: InstanceClient) => {
+    const id = target.account.instance.instance_id;
+    if (mobilePanels.phone && view !== "server") setNavigationOpen(false);
+    setSelected(id);
+    setView("server");
+    const channel = selectedConversations[id];
+    if (
+      (view !== "server" || selected !== id) &&
+      channel &&
+      target.snapshot.channels.some((c) => c.id === channel)
+    ) {
+      void target
+        .selectConversation(channel)
+        .catch((e) => setError(friendlyError(e)));
+    }
+  };
   return (
     <div
       ref={mobilePanels.root}
@@ -863,12 +821,25 @@ export function App() {
               >
                 <Menu size={18} />
               </button>
-              <span className="titlebar-name">Haunt</span>
+              {mobilePanels.phone && returnServer ? (
+                <button
+                  className="dm-server-shortcut"
+                  aria-label={`Open server ${returnServer.account.instance.name}`}
+                  onClick={() => openServer(returnServer)}
+                >
+                  <span>{returnServer.account.instance.name}</span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="titlebar-name">Haunt</span>
+              )}
             </>
           )}
         </div>
-        {instance && (
-          <DesktopDownload key={instance.scope} instance={instance} />
+        {standaloneWeb ? (
+          <HomeScreenShortcut onError={setError} />
+        ) : (
+          instance && <DesktopDownload key={instance.scope} instance={instance} />
         )}
         <DesktopUpdateNotice
           onOpen={() => {
@@ -943,10 +914,7 @@ export function App() {
               key={value.account.instance.instance_id}
               instance={value}
               selected={view === "server" && instance === value}
-              onClick={() => {
-                setView("server");
-                setSelected(value.account.instance.instance_id);
-              }}
+              onClick={() => openServer(value)}
             />
           ))}
           <button
@@ -968,7 +936,7 @@ export function App() {
             title="Client settings"
             onClick={() => {
               setSettingsInstance(instance);
-              setSettingsTab("notifications");
+              setSettingsTab(mobilePanels.phone ? undefined : "notifications");
               setClientSettings(true);
             }}
           >
@@ -990,7 +958,9 @@ export function App() {
           <DirectMessageView
             entry={activeDM}
             onHome={openHome}
-            onServer={() => setView("server")}
+            phone={mobilePanels.phone}
+            showOrigin={!mobilePanels.phone || activeDM.instance !== returnServer}
+            onServer={() => openServer(activeDM.instance)}
           />
         ) : (
           <main className="workspace dm-unavailable">
@@ -1182,7 +1152,7 @@ function Workspace({
     activeCall?.getSnapshot ?? noCallSnapshot,
   );
   const [modal, setModal] = useState<
-      "dm" | "channel" | "settings" | "server"
+      "dm" | "channel" | "settings" | "profile" | "server"
     >(),
     [error, setError] = useState(""),
     [channelMenu, setChannelMenu] = useState<string>(),
@@ -1212,15 +1182,16 @@ function Workspace({
       });
   };
   const menu = useContextMenu();
-  const [serverTab, setServerTab] = useState("overview");
+  const [serverTab, setServerTab] = useState<string>();
   const [notificationServer, setNotificationServer] = useState(false);
   const [notificationChannel, setNotificationChannel] = useState<string>();
   const [restrictionChannel, setRestrictionChannel] = useState<string>();
+  const phone = usePhoneLayout();
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number }>();
   const channelMenuElement = useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = useState({ left: 0, top: 0 });
   useLayoutEffect(() => {
-    if (!channelMenu) return;
+    if (!channelMenu || phone) return;
     const entry = document.querySelector(
       `[data-channel-id="${CSS.escape(channelMenu)}"]`,
     );
@@ -1291,7 +1262,7 @@ function Workspace({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", scrolled, true);
     };
-  }, [channelMenu, menuPoint]);
+  }, [channelMenu, menuPoint, phone]);
   const choose = (id: string) => {
     setConversation(id);
     setSidebar(false);
@@ -1375,118 +1346,136 @@ function Workspace({
       </div>
       {channelMenu === c.id &&
         createPortal(
-          <div
-            className="channel-menu"
-            ref={channelMenuElement}
-            style={menuPosition}
-            role="menu"
-            aria-label={`${c.name} options`}
-            onKeyDown={(e) => {
-              const items = Array.from(
-                e.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  '[role="menuitem"]',
-                ),
-              );
-              const current = items.indexOf(
-                document.activeElement as HTMLButtonElement,
-              );
-              const next =
-                e.key === "ArrowDown"
-                  ? (current + 1) % items.length
-                  : e.key === "ArrowUp"
-                    ? (current + items.length - 1) % items.length
-                    : e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? items.length - 1
-                        : -1;
-              if (next >= 0) {
-                e.preventDefault();
-                items[next].focus();
-              }
-            }}
+          <MenuSurface
+            fullScreen={phone}
+            title={c.name}
+            onClose={() => setChannelMenu(undefined)}
           >
-            <ServerMenuEntries
-              instance={instance}
-              channel={c.id}
-              onSelect={(id) => {
-                setEditingChannel(c);
-                setChannelTab(id);
-                setChannelMenu(undefined);
-              }}
-              fallback={
-                <>
-                  {canInChannel(instance, c.id, Permission.ManageChannels) && (
-                    <>
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          setEditingChannel(c);
-                          setChannelTab("overview");
-                          setChannelMenu(undefined);
-                        }}
-                      >
-                        Edit channel
-                      </button>
-                      <button
-                        role="menuitem"
-                        onClick={() => {
-                          setEditingChannel(c);
-                          setChannelTab("permissions");
-                          setChannelMenu(undefined);
-                        }}
-                      >
-                        Channel permissions
-                      </button>
-                      <button
-                        role="menuitem"
-                        className="danger-text"
-                        onClick={() => {
-                          setEditingChannel(c);
-                          setChannelTab("delete");
-                          setChannelMenu(undefined);
-                        }}
-                      >
-                        Delete channel…
-                      </button>
-                    </>
-                  )}
-                </>
-              }
-            />
-            <button
-              role="menuitem"
-              onClick={() => {
-                setNotificationChannel(c.id);
-                setChannelMenu(undefined);
+            <div
+              className="channel-menu"
+              ref={channelMenuElement}
+              style={phone ? undefined : menuPosition}
+              role="menu"
+              aria-label={`${c.name} options`}
+              onKeyDown={(e) => {
+                const items = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    '[role="menuitem"]',
+                  ),
+                );
+                const current = items.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+                const next =
+                  e.key === "ArrowDown"
+                    ? (current + 1) % items.length
+                    : e.key === "ArrowUp"
+                      ? (current + items.length - 1) % items.length
+                      : e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? items.length - 1
+                          : -1;
+                if (next >= 0) {
+                  e.preventDefault();
+                  items[next].focus();
+                }
               }}
             >
-              Notifications
-            </button>
-            <button
-              role="menuitem"
-              onClick={() => {
-                instance.markRead(c.id, state.readStates[c.id]?.last_seq ?? 0);
-                setChannelMenu(undefined);
-              }}
-            >
-              Mark as read
-            </button>
-            <button role="menuitem" onClick={() => setChannelMenu(undefined)}>
-              Close menu
-            </button>
-            {c.kind === "voice" && canModerateVoice(instance, c.id) && (
+              <ServerMenuEntries
+                instance={instance}
+                channel={c.id}
+                onSelect={(id) => {
+                  setEditingChannel(c);
+                  setChannelTab(id);
+                  setChannelMenu(undefined);
+                }}
+                fallback={
+                  <>
+                    {canInChannel(
+                      instance,
+                      c.id,
+                      Permission.ManageChannels,
+                    ) && (
+                      <>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setEditingChannel(c);
+                            setChannelTab("overview");
+                            setChannelMenu(undefined);
+                          }}
+                        >
+                          Edit channel
+                        </button>
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            setEditingChannel(c);
+                            setChannelTab("permissions");
+                            setChannelMenu(undefined);
+                          }}
+                        >
+                          Channel permissions
+                        </button>
+                        <button
+                          role="menuitem"
+                          className="danger-text"
+                          onClick={() => {
+                            setEditingChannel(c);
+                            setChannelTab("delete");
+                            setChannelMenu(undefined);
+                          }}
+                        >
+                          Delete channel…
+                        </button>
+                      </>
+                    )}
+                  </>
+                }
+              />
               <button
                 role="menuitem"
                 onClick={() => {
-                  setRestrictionChannel(c.id);
+                  setNotificationChannel(c.id);
                   setChannelMenu(undefined);
                 }}
               >
-                Voice restrictions
+                Notifications
               </button>
-            )}
-          </div>,
+              <button
+                role="menuitem"
+                onClick={() => {
+                  instance.markRead(
+                    c.id,
+                    state.readStates[c.id]?.last_seq ?? 0,
+                  );
+                  setChannelMenu(undefined);
+                }}
+              >
+                Mark as read
+              </button>
+              {!phone && (
+                <button
+                  role="menuitem"
+                  onClick={() => setChannelMenu(undefined)}
+                >
+                  Close menu
+                </button>
+              )}
+              {c.kind === "voice" && canModerateVoice(instance, c.id) && (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setRestrictionChannel(c.id);
+                    setChannelMenu(undefined);
+                  }}
+                >
+                  Voice restrictions
+                </button>
+              )}
+            </div>
+          </MenuSurface>,
           document.body,
         )}
       {c.kind === "voice" && (
@@ -1494,7 +1483,7 @@ function Workspace({
           instance={instance}
           room={c.id}
           call={activeCall?.room === c.id ? activeCall : undefined}
-          onEditProfile={() => setModal("settings")}
+          onEditProfile={() => setModal("profile")}
         />
       )}
     </div>
@@ -1504,6 +1493,7 @@ function Workspace({
       {notificationServer && (
         <Modal
           title="Server notifications"
+          phonePage
           onClose={() => setNotificationServer(false)}
         >
           <NotificationRules instance={instance} />
@@ -1512,6 +1502,7 @@ function Workspace({
       {notificationChannel && (
         <Modal
           title="Conversation notification settings"
+          phonePage
           onClose={() => setNotificationChannel(undefined)}
         >
           <NotificationRules
@@ -1551,7 +1542,7 @@ function Workspace({
                     {canSettings && (
                       <MenuAction
                         onClick={() => {
-                          setServerTab("overview");
+                          setServerTab(undefined);
                           setModal("server");
                         }}
                       >
@@ -1705,7 +1696,7 @@ function Workspace({
           className="profile"
           {...menu(
             displayName(instance.account.login.user),
-            <MenuAction onClick={() => setModal("settings")}>
+            <MenuAction onClick={() => setModal("profile")}>
               Edit profile & account
             </MenuAction>,
           )}
@@ -1713,7 +1704,7 @@ function Workspace({
           <button
             className="profile-avatar-button"
             aria-label="Edit your profile"
-            onClick={() => setModal("settings")}
+            onClick={() => setModal("profile")}
           >
             <Avatar instance={instance} user={instance.account.login.user} />
           </button>
@@ -1759,7 +1750,7 @@ function Workspace({
                   aria-label="Server settings"
                   title="Server settings"
                   onClick={() => {
-                    setServerTab("overview");
+                    setServerTab(undefined);
                     setModal("server");
                     setSidebar(false);
                   }}
@@ -1776,13 +1767,17 @@ function Workspace({
               </div>
               <button
                 className="icon refresh"
-                title="Refresh conversations"
-                aria-label="Refresh conversations"
-                onClick={() =>
+                title={refreshLabel}
+                aria-label={refreshLabel}
+                onClick={() => {
+                  if (standaloneWeb) {
+                    window.location.reload();
+                    return;
+                  }
                   void instance
                     .refresh()
-                    .catch((e) => setError(friendlyError(e)))
-                }
+                    .catch((e) => setError(friendlyError(e)));
+                }}
               >
                 <RefreshCw size={18} />
               </button>
@@ -1825,7 +1820,7 @@ function Workspace({
                   call={
                     activeCall?.room === channel.id ? activeCall : undefined
                   }
-                  onEditProfile={() => setModal("settings")}
+                  onEditProfile={() => setModal("profile")}
                 />
                 <button
                   className="primary"
@@ -1877,7 +1872,7 @@ function Workspace({
           />
           <MemberList
             instance={instance}
-            onEditProfile={() => setModal("settings")}
+            onEditProfile={() => setModal("profile")}
             onMessage={(id) => {
               void unwrap(
                 instance.http.POST("/api/v1/dms", { body: { members: [id] } }),
@@ -1936,8 +1931,9 @@ function Workspace({
           onClose={() => setModal(undefined)}
         />
       )}
-      {modal === "settings" && (
+      {(modal === "settings" || modal === "profile") && (
         <AccountSettings
+          initialTab={modal === "profile" ? "profile" : undefined}
           instances={[...client.instances.values()]}
           instance={instance}
           call={activeCall}

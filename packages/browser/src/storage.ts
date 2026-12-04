@@ -51,7 +51,10 @@ interface Archive extends DBSchema {
     key: string;
     value: { after: string; complete: boolean };
   };
-  archiveSync: { key: string; value: { revision: number; digest: string } };
+  archiveSync: {
+    key: string;
+    value: { revision: number; digest: string; prunedThrough?: number };
+  };
   search: {
     key: [string, string];
     value: {
@@ -472,12 +475,15 @@ export class IndexedDBStore implements MessageStore {
   }
   async saveArchiveSyncState(
     key: string,
-    value: { revision: number; digest: string },
+    value: { revision: number; digest: string; prunedThrough?: number },
   ) {
     await (await this.db).put("archiveSync", value, key);
   }
   async saveArchiveSyncStates(
-    entries: [string, { revision: number; digest: string }][],
+    entries: [
+      string,
+      { revision: number; digest: string; prunedThrough?: number },
+    ][],
   ) {
     const tx = (await this.db).transaction("archiveSync", "readwrite");
     await Promise.all(entries.map(([key, value]) => tx.store.put(value, key)));

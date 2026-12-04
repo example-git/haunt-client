@@ -100,6 +100,7 @@ function cloud() {
         .sort((a, b) => a.sequence - b.sequence)
         .slice(0, 200);
       return {
+        rolling_history: true,
         entries,
         cursor: entries.length === 200 ? entries.at(-1)!.sequence : through,
         through,
@@ -318,4 +319,39 @@ it("fully reconciles a forced resync without uploading unchanged chunks", async 
   expect(
     server.read.mock.calls.filter((c) => c[1]?.startsWith("archive-chunk:")),
   ).toHaveLength(2);
+});
+
+it("keeps expired text on the device and reopens its range only for newer messages", async () => {
+  const local = await stored(1),
+    server = cloud();
+  await syncTextArchive(session, local);
+  const initial = (await local.textArchiveChunks())[0],
+    key = await name(initial);
+  const cut = Date.parse("2026-10-26T00:00:00Z");
+  const eviction = server.put(key, null);
+  const originalRead = server.read.getMockImplementation()!;
+  server.read.mockImplementation(async (s, n, k, known) =>
+    n === key && server.values.get(key)?.value === null
+      ? { ...eviction, evicted: true, prunedThrough: cut }
+      : originalRead(s, n, k, known),
+  );
+  server.write.mockClear();
+  await syncTextArchive(session, local);
+  expect(server.write).not.toHaveBeenCalled();
+  const [first] = await unpackTextChunk(initial);
+  await local.merge(scope, [
+    {
+      ...first,
+      id: "2",
+      request_id: "2",
+      seq: 2,
+      deleted: false,
+      attachment_ids: [],
+      created_at: "2026-10-27T00:00:00Z",
+    },
+  ]);
+  await syncTextArchive(session, local);
+  const saved = server.values.get(key)!.value as TextArchiveChunk;
+  expect((await unpackTextChunk(saved)).map((row) => row.seq)).toEqual([2]);
+  expect((await local.archivedMessages(scope)).messages).toHaveLength(2);
 });

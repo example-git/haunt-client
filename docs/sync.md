@@ -34,8 +34,18 @@ across devices. Explicit archive deletions propagate to those synced copies and
 prevent stale imports from restoring the entries. Each compressed chunk holds at
 most 100 messages and syncs independently. A paged change cursor finds remote
 updates; unchanged chunks reuse local compression and are not transferred.
-Interrupted uploads resume from completed chunks. There is no 20 MiB aggregate
-archive limit; the 20 MiB encryption limit applies to individual payloads.
+Interrupted uploads resume from completed chunks. Each sync account shares 100 MiB
+of encrypted payloads across its full backup and all community mirrors. When
+space is needed, the service drops the oldest cloud history chunks first. DM
+history includes image retrieval information; image files stay on the community
+server. Cloud eviction preserves downloaded device copies, sign-ins, settings
+and DM keys. An offline device cannot re-upload an expired range. Protected data
+alone exceeding the limit produces a sync error.
+
+Microphone, speaker and camera selection, capture modes, gain, suppression and
+gate settings stay on each device, including when restoring an older snapshot.
+Appearance, notifications, and server-specific audio plugin selections and tuning
+continue to sync.
 Existing single-snapshot archives migrate after their chunks upload successfully.
 A community web client synchronizes only its server's archive. Incremental
 archives require an updated Haunt Sync service.

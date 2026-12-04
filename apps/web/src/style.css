@@ -5886,7 +5886,7 @@ button:disabled:hover {
     display: none;
   }
 }
-@media (max-width: 720px) {
+:where(:root[data-drawer-layout]) {
   .app {
     --rail-width: 62px;
     --sidebar-width: min(264px, calc(100vw - 100px));
@@ -5911,6 +5911,9 @@ button:disabled:hover {
   }
   .app .sidebar {
     display: flex;
+    position: absolute;
+    top: var(--titlebar-height);
+    bottom: 0;
     left: var(--rail-width);
     width: var(--sidebar-width);
     box-shadow: none;

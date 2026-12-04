@@ -8,6 +8,7 @@ import {
 } from "@haunt/core";
 import {
   exportDMRecovery,
+  type HistoryCollector,
   importDMRecovery,
   validateDMRecovery,
 } from "@haunt/browser/dm-crypto/backup";
@@ -17,6 +18,11 @@ import {
   restoreNotificationSounds,
   saveCustomSound,
 } from "@haunt/browser/preferences";
+import { syncPayloadBytes } from "@haunt/browser/sync/crypto";
+import {
+  portablePreferences,
+  preferencesKey,
+} from "@haunt/browser/sync/device-preferences";
 import { client, knownServers, messageStore } from "./runtime";
 
 function scopedPreferences(values: Record<string, string>, ids: Set<string>) {
@@ -48,13 +54,12 @@ function scopedPreferences(values: Record<string, string>, ids: Set<string>) {
         "dmFavorites",
         "collapsedCategories",
         "memberListsCollapsed",
+        "audioPlugins",
       ])
         if (value[field] && typeof value[field] === "object")
           value[field] = Object.fromEntries(
             Object.entries(value[field]).filter(([entry]) => matches(entry)),
           );
-      // Plugin source/selection maps are scoped by community, rather than copied wholesale.
-      if (value.audioPlugins) delete value.audioPlugins;
       output[key] = JSON.stringify(value);
     } else if (key === "chatxo-user-volumes-v1") {
       output[key] = JSON.stringify(
@@ -68,6 +73,7 @@ function scopedPreferences(values: Record<string, string>, ids: Set<string>) {
 }
 export async function collectSyncBackup(
   scopeOrigin?: string,
+  history?: false | HistoryCollector,
 ): Promise<ClientBackup> {
   const accounts = (await client.vault.list()).filter(
     (a) => !scopeOrigin || a.origin === scopeOrigin,
@@ -77,6 +83,10 @@ export async function collectSyncBackup(
     const key = localStorage.key(i)!;
     if (backupPreference(key)) preferences[key] = localStorage.getItem(key)!;
   }
+  if (preferences[preferencesKey])
+    preferences[preferencesKey] = portablePreferences(
+      preferences[preferencesKey],
+    );
   const sound = await customSound();
   const notificationSounds: NonNullable<ClientBackup["notificationSounds"]> =
     {};
@@ -98,33 +108,36 @@ export async function collectSyncBackup(
         ),
       )
     : undefined;
-  return validateBackup({
-    version: 1,
-    createdAt: new Date().toISOString(),
-    accounts,
-    servers: (await knownServers.list()).filter(
-      (s) => !scopeOrigin || s.origin === scopeOrigin,
-    ),
-    preferences: scopeOrigin
-      ? scopedPreferences(
-          preferences,
-          new Set(accounts.map((a) => a.instance.instance_id)),
-        )
-      : preferences,
-    dmRecovery: await exportDMRecovery(messageStore, scopes),
-    notificationSounds,
-    ...(sound
-      ? {
-          customSound: {
-            type: sound.type,
-            data: base64(new Uint8Array(await sound.arrayBuffer())),
-          },
-        }
-      : {}),
-  });
+  return validateBackup(
+    {
+      version: 1,
+      createdAt: new Date().toISOString(),
+      accounts,
+      servers: (await knownServers.list()).filter(
+        (s) => !scopeOrigin || s.origin === scopeOrigin,
+      ),
+      preferences: scopeOrigin
+        ? scopedPreferences(
+            preferences,
+            new Set(accounts.map((a) => a.instance.instance_id)),
+          )
+        : preferences,
+      dmRecovery: await exportDMRecovery(messageStore, scopes, history),
+      notificationSounds,
+      ...(sound
+        ? {
+            customSound: {
+              type: sound.type,
+              data: base64(new Uint8Array(await sound.arrayBuffer())),
+            },
+          }
+        : {}),
+    },
+    syncPayloadBytes,
+  );
 }
 export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
-  const backup = validateBackup(raw);
+  const backup = validateBackup(raw, syncPayloadBytes);
   if (
     scopeOrigin &&
     (backup.accounts.some((a) => a.origin !== scopeOrigin) ||
@@ -132,7 +145,11 @@ export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
   )
     throw Error("A web backup contains another server. Restore was stopped.");
   if (backup.dmRecovery) {
-    const recovery = await validateDMRecovery(backup.dmRecovery);
+    const recovery = await validateDMRecovery(
+      backup.dmRecovery,
+      undefined,
+      syncPayloadBytes,
+    );
     if (scopeOrigin) {
       const scopes = new Set(
         backup.accounts.map((a) =>
@@ -148,7 +165,12 @@ export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
       )
         throw Error("A web backup contains another server's DM data.");
     }
-    await importDMRecovery(backup.dmRecovery, messageStore);
+    await importDMRecovery(
+      backup.dmRecovery,
+      messageStore,
+      undefined,
+      syncPayloadBytes,
+    );
   }
   await restoreNotificationSounds(
     Object.fromEntries(
@@ -174,6 +196,12 @@ export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
     if (scopeOrigin && key === "chatxo-client-preferences-v1") {
       const previous = JSON.parse(localStorage.getItem(key) ?? "{}"),
         incoming = JSON.parse(value);
+      if (incoming.audioPlugins) {
+        const ids = new Set(backup.accounts.map((a) => a.instance.instance_id));
+        incoming.audioPlugins = Object.fromEntries(
+          Object.entries(incoming.audioPlugins).filter(([id]) => ids.has(id)),
+        );
+      }
       const merged = { ...previous, ...incoming };
       for (const field of [
         "servers",
@@ -185,6 +213,7 @@ export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
         "dmFavorites",
         "collapsedCategories",
         "memberListsCollapsed",
+        "audioPlugins",
       ])
         merged[field] = {
           ...(previous[field] ?? {}),
@@ -196,6 +225,8 @@ export async function applySyncBackup(raw: ClientBackup, scopeOrigin?: string) {
         ...JSON.parse(localStorage.getItem(key) ?? "{}"),
         ...JSON.parse(value),
       });
+    if (key === preferencesKey)
+      restored = portablePreferences(restored, localStorage.getItem(key));
     localStorage.setItem(key, restored);
     window.dispatchEvent(
       new StorageEvent("storage", {

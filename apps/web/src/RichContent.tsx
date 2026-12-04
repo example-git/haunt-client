@@ -48,44 +48,53 @@ import {
   ImagePreview,
 } from "./ImageViewer";
 import { MediaControls } from "./MediaControls";
+import { PhoneMessageWindow } from "./MessageWindow";
 import { saveMedia } from "@haunt/browser/downloads";
 import { hauntLink } from "@haunt/browser/deep-links";
 
-let visibilityObserver: IntersectionObserver | undefined;
+const visibilityObservers = new WeakMap<Element, IntersectionObserver>();
 const visibilityCallbacks = new WeakMap<Element, () => void>();
 function useVisible(enabled = true) {
+  const phone = useContext(PhoneMessageWindow);
   const ref = useRef<HTMLDivElement>(null),
     [visible, setVisible] = useState(false);
   useEffect(() => {
     const element = ref.current;
-    if (!enabled || !element) return;
+    if (!enabled || !element || visible) return;
     if (
-      (element.closest("[data-message-row]") &&
+      (!phone &&
+        element.closest("[data-message-row]") &&
         element.getClientRects().length > 0) ||
       typeof IntersectionObserver === "undefined"
     ) {
       setVisible(true);
       return;
     }
-    visibilityObserver ??= new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries)
-          if (entry.isIntersecting) {
-            visibilityCallbacks.get(entry.target)?.();
-            visibilityObserver!.unobserve(entry.target);
-            visibilityCallbacks.delete(entry.target);
-          }
-      },
-      { rootMargin: "200px" },
-    );
+    const scroll = phone ? element.closest(".messages") : null;
+    const key = scroll ?? element.ownerDocument.documentElement;
+    let observer = visibilityObservers.get(key);
+    if (!observer) {
+      observer = new IntersectionObserver(
+        (entries, observing) => {
+          for (const entry of entries)
+            if (entry.isIntersecting) {
+              visibilityCallbacks.get(entry.target)?.();
+              observing.unobserve(entry.target);
+              visibilityCallbacks.delete(entry.target);
+            }
+        },
+        { root: scroll, rootMargin: scroll ? "900px 0px" : "200px" },
+      );
+      visibilityObservers.set(key, observer);
+    }
     visibilityCallbacks.set(element, () => setVisible(true));
-    visibilityObserver.observe(element);
+    observer.observe(element);
     return () => {
-      visibilityObserver!.unobserve(element);
+      observer.unobserve(element);
       visibilityCallbacks.delete(element);
     };
-  }, [enabled]);
-  return { ref, visible };
+  }, [enabled, phone, visible]);
+  return { ref, visible, deferred: phone && !visible };
 }
 export function ExternalLink({
   href,
@@ -227,6 +236,9 @@ function PostMedia({
   const media = asset === undefined ? undefined : embed.media?.[asset];
   const gallery = useContext(GalleryContext);
   const inlineImage = embed.kind === "image" && !gallery;
+  const phone = useContext(PhoneMessageWindow);
+  const { width = 0, height = 0 } = media ?? {};
+  const reserveImage = phone && inlineImage && width > 0 && height > 0;
   const [image, setImage] = useState<string>(),
     [video, setVideo] = useState<string>(),
     [error, setError] = useState(false),
@@ -380,7 +392,17 @@ function PostMedia({
   return (
     <div
       className={inlineImage ? "attachment-card" : "embed-media-frame"}
-      style={inlineImage ? undefined : { aspectRatio: aspect }}
+      data-sized-preview={reserveImage ? "" : undefined}
+      style={
+        reserveImage
+          ? {
+              width: `min(100%, ${Math.min(width, (360 * width) / height)}px)`,
+              aspectRatio: aspect,
+            }
+          : inlineImage
+            ? undefined
+            : { aspectRatio: aspect }
+      }
     >
       {image ? (
         <ImagePreview
@@ -399,7 +421,11 @@ function PostMedia({
           />
         </ImagePreview>
       ) : (
-        <div className="embed-media-status" role="status">
+        <div
+          className="embed-media-status"
+          role="status"
+          data-preview-pending={!error ? "" : undefined}
+        >
           {error ? (
             <button
               className="text-button"
@@ -625,7 +651,7 @@ export function MessageEmbeds({
   );
   const ids = message.attachment_ids ?? [];
   const attachmentKey = ids.join(",");
-  const { ref, visible } = useVisible(eligible || ids.length > 0);
+  const { ref, visible, deferred } = useVisible(eligible || ids.length > 0);
   const [embeds, setEmbeds] = useState<Embed[]>(
     () => cachedMessageEmbeds(instance, message) ?? [],
   );
@@ -743,8 +769,17 @@ export function MessageEmbeds({
     (pictures.length === 1 &&
       !cards.some((embed) => pictures[0].key.startsWith(embed.url + "#")));
   if (!eligible && !ids.length) return null;
+  if (deferred) return <div ref={ref} data-preview-pending="" />;
   return (
-    <div ref={ref}>
+    <div
+      ref={ref}
+      data-preview-pending={
+        (eligible && (status === "idle" || status === "loading")) ||
+        (classify && !metadata)
+          ? ""
+          : undefined
+      }
+    >
       {eligible && !hidden && (
         <div className="message-embeds">
           {status === "loading" && (
@@ -995,7 +1030,18 @@ export function Attachment({
     );
   }
   return (
-    <div className="attachment-card" ref={ref}>
+    <div
+      className="attachment-card"
+      ref={ref}
+      data-preview-pending={
+        busy ||
+        (!meta &&
+          !error &&
+          instance.account.instance.capabilities?.includes("messages.embeds"))
+          ? ""
+          : undefined
+      }
+    >
       {editingInstructions && meta && (
         <ImageEditInstructions
           instance={instance}

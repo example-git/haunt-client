@@ -1,4 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { MoreHorizontal } from "lucide-react";
+import { usePhoneLayout } from "./mobile-web";
 import {
   messageAuthorName,
   friendlyError,
@@ -18,6 +20,9 @@ export function HistorySearch({
   onNavigate: (id: string) => Promise<void>;
 }) {
   const state = useSyncExternalStore(instance.subscribe, instance.getSnapshot);
+  const phone = usePhoneLayout();
+  const toolsID = useId();
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState("");
   const [rows, setRows] = useState<Message[]>([]),
@@ -30,6 +35,7 @@ export function HistorySearch({
     setRows([]);
     setQuery("");
     setBefore(undefined);
+    setToolsOpen(false);
   }, [instance, conversation]);
   useEffect(() => {
     if (!open || !query.trim()) {
@@ -98,8 +104,19 @@ export function HistorySearch({
             Close search
           </button>
         )}
+        {phone && (
+          <button
+            className="icon"
+            aria-label="History options"
+            aria-expanded={toolsOpen}
+            aria-controls={toolsID}
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <MoreHorizontal size={20} />
+          </button>
+        )}
       </div>
-      <div className="button-row">
+      <div id={toolsID} className="button-row" hidden={phone && !toolsOpen}>
         <button
           className="text-button"
           onClick={() => {

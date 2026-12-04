@@ -1,11 +1,17 @@
 import {
+  createContext,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
+  type CSSProperties,
   type RefObject,
 } from "react";
 import type { Message } from "@haunt/core";
+import { usePhoneLayout } from "./mobile-web";
+
+type RowBounds = { top: number; bottom: number };
+export const PhoneMessageWindow = createContext(false);
 
 export function MessageWindow({
   items,
@@ -25,6 +31,9 @@ export function MessageWindow({
   children: (message: Message, index: number, items: Message[]) => ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const phone = usePhoneLayout();
+  const previousBounds = useRef(new Map<string, RowBounds>());
+  const scrollRemainder = useRef(0);
   const heights = useRef(new Map<string, number>());
   const anchor = useRef<{ id: string; top: number } | undefined>(undefined);
   const focused = useRef<typeof focus>(undefined);
@@ -239,8 +248,17 @@ export function MessageWindow({
     const rows = [
       ...container.querySelectorAll<HTMLElement>("[data-message-row]"),
     ];
+    let measuredBounds: Map<string, RowBounds> | undefined;
+    if (!phone) {
+      previousBounds.current.clear();
+      scrollRemainder.current = 0;
+    }
     const measureRows = () => {
       if (!container.clientWidth || !node.clientHeight) return false;
+      measuredBounds = phone ? new Map() : undefined;
+      const origin = phone
+        ? node.getBoundingClientRect().top - node.scrollTop
+        : 0;
       let changed = false;
       if (width.current !== container.clientWidth) {
         width.current = container.clientWidth;
@@ -248,8 +266,13 @@ export function MessageWindow({
         changed = true;
       }
       for (const row of rows) {
-        const height = row.getBoundingClientRect().height;
+        const rect = row.getBoundingClientRect();
+        const height = rect.height;
         const id = row.dataset.messageRow!;
+        measuredBounds?.set(id, {
+          top: rect.top - origin,
+          bottom: rect.bottom - origin,
+        });
         if (
           height > 0 &&
           Math.abs(height - (heights.current.get(id) ?? 100)) > 0.5
@@ -267,18 +290,44 @@ export function MessageWindow({
           ? rows.find((row) => row.dataset.messageRow === focus.id)
           : undefined;
       if (edge.current) {
+        scrollRemainder.current = 0;
         node.scrollTop = edge.current === "start" ? 0 : node.scrollHeight;
         edge.current = undefined;
         focused.current = focus;
       } else if (focus !== focused.current && target) {
+        scrollRemainder.current = 0;
         target.scrollIntoView({ block: "center", behavior: "instant" });
         focused.current = focus;
       } else if (following.current && current.current.atLatest) {
+        scrollRemainder.current = 0;
         if (node.scrollHeight - node.scrollTop - node.clientHeight > 1)
           node.scrollTop = node.scrollHeight;
         if (focus !== focused.current && focus && "latest" in focus)
           current.current.onFollowingChange(true);
         focused.current = focus;
+      } else if (phone && measuredBounds) {
+        // Compare positions in scroll-content coordinates. A touch scroll can
+        // advance between layout and ResizeObserver without changing these.
+        const top = node.scrollTop;
+        for (const [id, before] of previousBounds.current) {
+          if (before.top >= top + node.clientHeight) break;
+          const after = measuredBounds.get(id);
+          if (before.bottom <= top || !after) continue;
+          const shift = after.top - before.top;
+          if (shift) {
+            const desired = Math.max(
+              0,
+              Math.min(
+                node.scrollHeight - node.clientHeight,
+                top + shift + scrollRemainder.current,
+              ),
+            );
+            if (Math.abs(desired - top) > 0.5) node.scrollTop = desired;
+            // Layout uses fractions of a pixel even when the scroller rounds its offset.
+            scrollRemainder.current = desired - node.scrollTop;
+          }
+          break;
+        }
       } else if (
         anchor.current &&
         (!CSS.supports("overflow-anchor", "auto") || prepended)
@@ -297,6 +346,7 @@ export function MessageWindow({
           if (Math.abs(delta) > 0.5) node.scrollTop += delta;
         }
       }
+      if (measuredBounds) previousBounds.current = measuredBounds;
       scrollPosition.current = node.scrollTop;
     };
     measureRows();
@@ -305,11 +355,8 @@ export function MessageWindow({
     layout.current = { ids: items.map((item) => item.id) };
     if (!focus) focused.current = undefined;
     const observer = new ResizeObserver(() => {
-      if (measureRows()) {
-        restore();
-        remember();
-      }
-      if (node.clientHeight !== viewport.height) {
+      const changed = measureRows();
+      if (changed || node.clientHeight !== viewport.height || phone) {
         restore();
         remember();
       }
@@ -326,28 +373,38 @@ export function MessageWindow({
   });
 
   return (
-    <div ref={root}>
-      <div
-        aria-hidden="true"
-        style={{ height: offsets[start], overflowAnchor: "none" }}
-      />
-      {items.slice(start, end).map((message, index) => (
+    <PhoneMessageWindow.Provider value={phone}>
+      <div ref={root} data-phone-message-window={phone ? "" : undefined}>
         <div
-          key={message.id}
-          data-message-row={message.id}
-          style={{
-            display: "flow-root",
-            overflowAnchor:
-              pinned.current && pinned.current !== message.id ? "none" : "auto",
-          }}
-        >
-          {children(message, start + index, items)}
-        </div>
-      ))}
-      <div
-        aria-hidden="true"
-        style={{ height: total - offsets[end], overflowAnchor: "none" }}
-      />
-    </div>
+          aria-hidden="true"
+          style={{ height: offsets[start], overflowAnchor: "none" }}
+        />
+        {items.slice(start, end).map((message, index) => (
+          <div
+            key={message.id}
+            data-message-row={message.id}
+            style={
+              {
+                display: "flow-root",
+                "--measured-message-height":
+                  phone && width.current && heights.current.has(message.id)
+                    ? `${heights.current.get(message.id)}px`
+                    : undefined,
+                overflowAnchor:
+                  pinned.current && pinned.current !== message.id
+                    ? "none"
+                    : "auto",
+              } as CSSProperties
+            }
+          >
+            {children(message, start + index, items)}
+          </div>
+        ))}
+        <div
+          aria-hidden="true"
+          style={{ height: total - offsets[end], overflowAnchor: "none" }}
+        />
+      </div>
+    </PhoneMessageWindow.Provider>
   );
 }

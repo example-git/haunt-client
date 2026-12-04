@@ -637,6 +637,8 @@ export class SyncService {
   ): Promise<{
     revision: number;
     value?: T;
+    prunedThrough?: number;
+    evicted?: boolean;
     unchanged?: boolean;
     sequence?: number;
   }> {
@@ -645,6 +647,8 @@ export class SyncService {
     const reply = await this.request<{
       revision: number;
       ciphertext: Ciphertext | null;
+      pruned_through?: number | null;
+      evicted?: boolean;
       unchanged?: boolean;
       sequence?: number;
     }>(
@@ -656,6 +660,29 @@ export class SyncService {
       session.keys,
       session.token,
     );
+    const cutoff = reply.pruned_through;
+    if (
+      cutoff != null &&
+      (!Number.isSafeInteger(cutoff) ||
+        cutoff < 0 ||
+        !(name.startsWith("archive-chunk:") || name.startsWith("dm-chunk:")))
+    )
+      throw Error("Invalid sync retention boundary.");
+    if (reply.evicted) {
+      if (
+        cutoff == null ||
+        !Number.isSafeInteger(reply.revision) ||
+        reply.revision < 1 ||
+        reply.ciphertext !== null
+      )
+        throw Error("Invalid evicted archive.");
+      return {
+        revision: reply.revision,
+        sequence: reply.sequence,
+        prunedThrough: cutoff,
+        evicted: true,
+      };
+    }
     if (reply.unchanged) {
       if (
         known === undefined ||
@@ -674,6 +701,7 @@ export class SyncService {
       throw Error("Invalid sync revision.");
     return {
       revision: reply.revision,
+      prunedThrough: cutoff ?? undefined,
       ...(reply.sequence === undefined ? {} : { sequence: reply.sequence }),
       ...(reply.ciphertext
         ? {
@@ -686,8 +714,14 @@ export class SyncService {
         : {}),
     };
   }
-  async archiveChanges(session: Session, after: number, through?: number) {
+  async archiveChanges(
+    session: Session,
+    after: number,
+    through?: number,
+    kind: "archive" | "dm" = "archive",
+  ) {
     const result = await this.request<{
+      rolling_history?: boolean;
       entries: { scope: string; revision: number; sequence: number }[];
       cursor: number;
       through: number;
@@ -695,6 +729,7 @@ export class SyncService {
       "/v1/archive/" +
         encodeURIComponent(session.scope) +
         `?after=${after}` +
+        (kind === "dm" ? "&kind=dm" : "") +
         (through === undefined ? "" : `&through=${through}`),
       "GET",
       undefined,
@@ -721,7 +756,7 @@ export class SyncService {
         entry.sequence > result.cursor ||
         !integer(entry.revision) ||
         entry.revision < 1 ||
-        !entry.scope.startsWith("archive-chunk:" + session.scope + ":") ||
+        !entry.scope.startsWith(kind + "-chunk:" + session.scope + ":") ||
         vaultKeyScope(entry.scope) !== session.scope
       )
         throw Error("Invalid archive change entry.");
@@ -737,6 +772,7 @@ export class SyncService {
     expected: number,
     name = session.scope,
     key = session.backupKey,
+    historyTime?: number,
   ) {
     if (!Number.isSafeInteger(expected) || expected < 0)
       throw Error("Invalid sync revision.");
@@ -748,7 +784,11 @@ export class SyncService {
     return this.request<{ revision: number; sequence?: number }>(
       "/v1/vault/" + encodeURIComponent(name),
       "PUT",
-      { expected_revision: expected, ciphertext: encrypted },
+      {
+        expected_revision: expected,
+        ciphertext: encrypted,
+        history_time: historyTime,
+      },
       session.keys,
       session.token,
     );

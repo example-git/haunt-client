@@ -37,7 +37,10 @@ export function unbase64(value: string): Uint8Array<ArrayBuffer> {
     throw Error("Invalid backup encoding.");
   return Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
 }
-export function validateBackup(value: ClientBackup): ClientBackup {
+export function validateBackup(
+  value: ClientBackup,
+  recoveryBytes = 16 * 1024 * 1024,
+): ClientBackup {
   if (
     !value ||
     value.version !== 1 ||
@@ -54,7 +57,7 @@ export function validateBackup(value: ClientBackup): ClientBackup {
   if (
     value.dmRecovery !== undefined &&
     (typeof value.dmRecovery !== "string" ||
-      value.dmRecovery.length > 16 * 1024 * 1024)
+      value.dmRecovery.length > recoveryBytes)
   )
     throw Error("Invalid DM recovery data");
   const ids = new Set<string>();

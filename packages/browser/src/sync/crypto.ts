@@ -6,9 +6,9 @@ import { serverOrigin } from "@haunt/core";
 export const version = "haunt-sync-v1";
 export function vaultKeyScope(name: string) {
   let scope = name.startsWith("archive:") ? name.slice(8) : name;
-  if (name.startsWith("archive-chunk:")) {
+  if (name.startsWith("archive-chunk:") || name.startsWith("dm-chunk:")) {
     const match =
-      /^archive-chunk:(full|server:[A-Za-z0-9_-]{43}):[A-Za-z0-9_-]{43}$/.exec(
+      /^(?:archive|dm)-chunk:(full|server:[A-Za-z0-9_-]{43}):[A-Za-z0-9_-]{43}$/.exec(
         name,
       );
     if (!match) throw Error("Invalid snapshot scope.");
@@ -18,6 +18,9 @@ export function vaultKeyScope(name: string) {
     throw Error("Invalid snapshot scope.");
   return scope;
 }
+export const syncPayloadBytes = 100 * 1024 * 1024 - 16;
+// The local three-way merge baseline holds two snapshots and their field names.
+export const syncBaselineBytes = 2 * syncPayloadBytes + 1024 * 1024;
 const encode = new TextEncoder();
 export function origin(value: string): string {
   const url = new URL(value);
@@ -155,10 +158,10 @@ export async function seal(
   key: CryptoKey,
   value: unknown,
   associated: unknown,
+  maximum = syncPayloadBytes,
 ): Promise<Ciphertext> {
   const plain = encode.encode(JSON.stringify(value));
-  if (plain.length > 20 * 1024 * 1024)
-    throw Error("Sync backup exceeds 20 MiB.");
+  if (plain.length > maximum) throw Error("Sync backup exceeds 100 MiB.");
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const result = await crypto.subtle.encrypt(
     {
@@ -176,10 +179,11 @@ export async function open<T>(
   key: CryptoKey,
   value: Ciphertext,
   associated: unknown,
+  maximum = syncPayloadBytes,
 ): Promise<T> {
   if (
     value.version !== 1 ||
-    value.data.length > 30 * 1024 * 1024 ||
+    value.data.length > Math.ceil(((maximum + 16) * 4) / 3) ||
     unb64(value.nonce).length !== 12
   )
     throw Error("Invalid encrypted sync data.");

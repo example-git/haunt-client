@@ -1,5 +1,13 @@
 import { validateBackup, type ClientBackup } from "@haunt/core";
-import { canonical, open, seal, version } from "./crypto";
+import {
+  canonical,
+  open,
+  seal,
+  syncPayloadBytes,
+  syncBaselineBytes,
+  version,
+} from "./crypto";
+import { portablePreferences, preferencesKey } from "./device-preferences";
 import { mergeRecovery } from "./recovery-merge";
 import { validateDMRecovery } from "../dm-crypto/backup";
 import {
@@ -71,7 +79,7 @@ export function inflate(values: Values): ClientBackup {
     else if (key === "dmRecovery") backup.dmRecovery = value as string;
     else throw Error("Invalid backup entry.");
   }
-  return validateBackup(backup);
+  return validateBackup(backup, syncPayloadBytes);
 }
 const same = (a: unknown, b: unknown) =>
   a === undefined || b === undefined ? a === b : canonical(a) === canonical(b);
@@ -226,7 +234,7 @@ export class SyncEngine {
   warnings: string[] = [];
   constructor(
     readonly session: Session,
-    readonly capture: () => Promise<ClientBackup>,
+    readonly capture: (includeHistory?: boolean) => Promise<ClientBackup>,
     readonly apply: (value: ClientBackup) => Promise<void | string[]>,
     readonly mirror?: (
       service: SyncService,
@@ -238,6 +246,12 @@ export class SyncEngine {
     ) => Promise<void | string[]>,
     readonly persist: (value: Session) => Promise<void> = (value) =>
       saveSession(value, false),
+    readonly syncHistory?: (
+      service: SyncService,
+      backup: ClientBackup,
+      force: boolean,
+      choice?: "local" | "cloud",
+    ) => Promise<void>,
   ) {}
   sync(
     choice?: "local" | "cloud",
@@ -296,16 +310,37 @@ export class SyncEngine {
       "local-merge-history",
     ];
     const previous = session.baseline
-      ? await open<Baseline>(session.backupKey, session.baseline, aad)
+      ? await open<Baseline>(
+          session.backupKey,
+          session.baseline,
+          aad,
+          syncBaselineBytes,
+        )
       : undefined;
-    const local = flatten(validateBackup(await this.capture()));
+    const pref = "preference:" + preferencesKey;
+    function removeHardware(values: Values) {
+      if (typeof values[pref] === "string")
+        values[pref] = portablePreferences(values[pref]);
+    }
+    if (previous) {
+      removeHardware(previous.local);
+      removeHardware(previous.remote);
+    }
+    const local = flatten(
+      validateBackup(await this.capture(), syncPayloadBytes),
+    );
+    removeHardware(local);
     for (let attempt = 0; attempt < revisionAttempts; attempt++) {
       const cloud = await service.read<ClientBackup>(session);
       if (previous && cloud.revision < previous.revision)
         throw Error(
           "The sync service returned an older backup. Restore was stopped.",
         );
-      const remote = cloud.value ? flatten(validateBackup(cloud.value)) : {};
+      const remote = cloud.value
+        ? flatten(validateBackup(cloud.value, syncPayloadBytes))
+        : {};
+      const oldPrefs = remote[pref];
+      removeHardware(remote);
       // On first sign-in, prefer cloud settings for keys present on both
       // devices. Local-only keys and the contents of both DM caches survive.
       const baseline = previous ?? {
@@ -321,19 +356,37 @@ export class SyncEngine {
         remote,
         choiceScope === session.scope ? choice : undefined,
       );
+      if (this.syncHistory) {
+        const backup = inflate(merged);
+        await this.syncHistory(
+          service,
+          backup,
+          force,
+          choiceScope === session.scope ? choice : undefined,
+        );
+        if (backup.dmRecovery !== undefined)
+          merged.dmRecovery = backup.dmRecovery;
+      }
       let revision = cloud.revision;
-      if (force || !same(merged, remote)) {
+      if (force || oldPrefs !== remote[pref] || !same(merged, remote)) {
         if (
           typeof merged.dmRecovery === "string" &&
           merged.dmRecovery !== remote.dmRecovery
         )
-          await validateDMRecovery(merged.dmRecovery);
+          await validateDMRecovery(
+            merged.dmRecovery,
+            undefined,
+            syncPayloadBytes,
+          );
         try {
           revision = (
             await service.write(session, inflate(merged), cloud.revision)
           ).revision;
         } catch (error) {
-          if (error instanceof SyncError && error.code === "revision_conflict") {
+          if (
+            error instanceof SyncError &&
+            error.code === "revision_conflict"
+          ) {
             await waitForRevisionRetry(attempt);
             continue;
           }
@@ -342,7 +395,8 @@ export class SyncEngine {
       }
       const value = inflate(merged);
       this.warnings = (await this.apply(value)) ?? [];
-      const captured = flatten(await this.capture());
+      const captured = flatten(await this.capture(false));
+      removeHardware(captured);
       // Messages may arrive during the network round trip. Only acknowledge
       // recovery data included in this pass so the next pass picks them up.
       if (local.dmRecovery !== undefined)
@@ -361,6 +415,7 @@ export class SyncEngine {
         session.backupKey,
         { local: captured, remote: merged, revision },
         aad,
+        syncBaselineBytes,
       );
       await this.persist(session);
       if (this.mirror)

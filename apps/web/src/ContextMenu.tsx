@@ -10,6 +10,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { MenuSurface } from "./Modal";
+import { usePhoneLayout } from "./mobile-web";
+
 type Trigger = MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>;
 type Open = (event: Trigger, title: string, content: ReactNode) => void;
 const Context = createContext<{ open: Open; close: () => void }>({
@@ -61,6 +64,7 @@ export function MenuAction({
   );
 }
 export function ContextMenus({ children }: { children: ReactNode }) {
+  const phone = usePhoneLayout();
   const [menu, setMenu] = useState<{
     title: string;
     content: ReactNode;
@@ -91,7 +95,7 @@ export function ContextMenus({ children }: { children: ReactNode }) {
     });
   }, []);
   useLayoutEffect(() => {
-    if (!menu || !ref.current) return;
+    if (!menu || !ref.current || phone) return;
     const node = ref.current;
     const owner = node.ownerDocument;
     const view = owner.defaultView!;
@@ -142,54 +146,57 @@ export function ContextMenus({ children }: { children: ReactNode }) {
       view.removeEventListener("blur", dismiss);
       view.removeEventListener("pagehide", dismiss);
     };
-  }, [menu, close]);
+  }, [menu, close, phone]);
   return (
     <Context.Provider value={{ open, close }}>
       {children}
       {menu &&
         createPortal(
-          <div
-            ref={ref}
-            popover="manual"
-            className="context-menu channel-menu"
-            role="menu"
-            aria-label={menu.title}
-            onContextMenu={(e) => e.preventDefault()}
-            onKeyDown={(e) => {
-              if (
-                ["INPUT", "SELECT"].includes(
-                  (e.target as HTMLElement).tagName,
-                ) &&
-                e.key !== "Tab"
-              )
-                return;
-              const items = Array.from(
-                e.currentTarget.querySelectorAll<HTMLElement>(
-                  "button:not(:disabled), input:not(:disabled), select:not(:disabled)",
-                ),
-              );
-              const current = items.indexOf(
-                e.currentTarget.ownerDocument.activeElement as HTMLElement,
-              );
-              const next =
-                e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)
-                  ? (current + 1) % items.length
-                  : e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)
-                    ? (current + items.length - 1) % items.length
-                    : e.key === "Home"
-                      ? 0
-                      : e.key === "End"
-                        ? items.length - 1
-                        : -1;
-              if (next >= 0) {
-                e.preventDefault();
-                items[next]?.focus();
-              }
-            }}
-          >
-            <div className="context-menu-title">{menu.title}</div>
-            {menu.content}
-          </div>,
+          <MenuSurface fullScreen={phone} title={menu.title} onClose={close}>
+            <div
+              ref={ref}
+              popover={phone ? undefined : "manual"}
+              className="context-menu channel-menu"
+              role="menu"
+              aria-label={menu.title}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => {
+                if (phone && e.key === "Tab") return;
+                if (
+                  ["INPUT", "SELECT"].includes(
+                    (e.target as HTMLElement).tagName,
+                  ) &&
+                  e.key !== "Tab"
+                )
+                  return;
+                const items = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLElement>(
+                    "button:not(:disabled), input:not(:disabled), select:not(:disabled)",
+                  ),
+                );
+                const current = items.indexOf(
+                  e.currentTarget.ownerDocument.activeElement as HTMLElement,
+                );
+                const next =
+                  e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)
+                    ? (current + 1) % items.length
+                    : e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)
+                      ? (current + items.length - 1) % items.length
+                      : e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? items.length - 1
+                          : -1;
+                if (next >= 0) {
+                  e.preventDefault();
+                  items[next]?.focus();
+                }
+              }}
+            >
+              {!phone && <div className="context-menu-title">{menu.title}</div>}
+              {menu.content}
+            </div>
+          </MenuSurface>,
           menu.origin.closest("dialog[open]") ?? menu.origin.ownerDocument.body,
         )}
     </Context.Provider>

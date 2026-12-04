@@ -152,6 +152,7 @@ export function VoiceRestrictions({
       {open && (
         <Modal
           title="Voice restrictions"
+          phonePage
           onClose={() => {
             setOpen(false);
             onClose?.();

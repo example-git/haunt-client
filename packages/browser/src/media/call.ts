@@ -64,6 +64,8 @@ export interface CallSnapshot {
   busy: boolean;
   qualities: Record<string, ViewingQuality>;
   noiseSuppression?: NoiseStatus;
+  quietNoiseRecovery?: boolean;
+  microphoneRecoveryError?: string;
 }
 export class Call {
   private snapshotValue: CallSnapshot;
@@ -214,6 +216,9 @@ export class Call {
   private microphoneReplacement: Promise<void> = Promise.resolve();
   private microphonePendingDevice?: string;
   private microphoneRetry?: ReturnType<typeof setTimeout>;
+  private noiseRetry?: ReturnType<typeof setTimeout>;
+  private noiseRetries = 0;
+  private noiseActiveSince?: number;
   private offDeviceChange?: () => void;
   private speakingTrack?: MediaStreamTrack;
   private voiceIntent: VoiceIntent = { muted: false, deafened: false };
@@ -406,7 +411,7 @@ export class Call {
         false,
         (noiseSuppression) => {
           if (!this.ended && this.microphoneAbort === abort)
-            this.change({ noiseSuppression });
+            this.setNoiseStatus(noiseSuppression);
         },
         abort.signal,
         {
@@ -474,7 +479,7 @@ export class Call {
         offPlugins();
         offDownloads();
       };
-      const prepare = this.retryNoiseProcessing();
+      const prepare = this.prepareNoiseProcessing();
       if (waitForPlugin && getPreferences().noiseSuppression) await prepare;
       if (this.ended) return;
       microphone.setGate({
@@ -506,6 +511,8 @@ export class Call {
   }
   private replaceMicrophone(recoveryAttempt?: number) {
     const device = getPreferences().microphone;
+    if (this.snapshot.microphoneRecoveryError)
+      this.change({ microphoneRecoveryError: undefined });
     // Loading the replacement's audio plugin emits progress updates. Those
     // updates must not cancel and restart the same device change indefinitely.
     if (
@@ -537,6 +544,15 @@ export class Call {
             () => void this.replaceMicrophone(recoveryAttempt + 1),
             250 * 2 ** recoveryAttempt,
           );
+        } else if (
+          recovered === false &&
+          generation === this.microphoneGeneration &&
+          recoveryAttempt !== undefined
+        ) {
+          this.change({
+            microphoneRecoveryError:
+              this.snapshot.error ?? "The microphone could not reconnect.",
+          });
         }
       })
       .finally(() => {
@@ -544,6 +560,9 @@ export class Call {
           this.microphonePendingDevice = undefined;
       });
     return this.microphoneReplacement;
+  }
+  retryMicrophone() {
+    return this.replaceMicrophone(0);
   }
   private async performMicrophoneReplacement(
     generation: number,
@@ -579,7 +598,7 @@ export class Call {
         (noiseSuppression) => {
           processing.noiseSuppression = noiseSuppression;
           if (!this.ended && this.microphoneAbort === abort)
-            this.change({ noiseSuppression });
+            this.setNoiseStatus(noiseSuppression);
         },
         abort.signal,
         {
@@ -646,11 +665,14 @@ export class Call {
       previousMicrophone?.close();
       if (previousMicrophone) this.microphones.delete(previousMicrophone);
       previousStream?.getTracks().forEach((track) => track.stop());
-      this.change(processing);
+      this.setNoiseStatus(processing.noiseSuppression);
       this.reportGateError(microphone.gateError);
       await this.refreshProcessing();
       if (this.ended || generation !== this.microphoneGeneration) return;
-      if (microphone.gateError) return false;
+      if (microphone.gateError) {
+        if (!canRetry) this.change({ error: microphone.gateError });
+        return false;
+      }
       this.change({ error: undefined });
       return true;
     } catch (error) {
@@ -659,18 +681,21 @@ export class Call {
         microphone?.close();
         stream?.getTracks().forEach((track) => track.stop());
       }
-      if (!this.ended && generation === this.microphoneGeneration)
+      const denied =
+        error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "SecurityError");
+      if (
+        !this.ended &&
+        generation === this.microphoneGeneration &&
+        (!canRetry || denied)
+      )
         this.change({
           error:
             error instanceof Error
               ? `Could not switch microphones: ${error.message}`
               : "Could not switch microphones.",
         });
-      if (
-        error instanceof DOMException &&
-        (error.name === "NotAllowedError" || error.name === "SecurityError")
-      )
-        return;
+      if (denied) return;
       return false;
     } finally {
       if (stream) this.pendingMicrophones.delete(stream);
@@ -682,6 +707,13 @@ export class Call {
   private reportGateError(error?: string) {
     const previous = this.gateError;
     this.gateError = error;
+    if (error && this.offDeviceChange) {
+      this.change();
+      this.synchronizeStateInBackground();
+      if (this.microphonePendingDevice === undefined)
+        void this.replaceMicrophone(0);
+      return;
+    }
     this.change(
       error
         ? { error }
@@ -705,9 +737,7 @@ export class Call {
     if (catalog !== "ready" && getPreferences().noiseSuppression) {
       await microphone.setSuppression(false);
       if (!this.ended && microphone === this.microphone)
-        this.change({
-          noiseSuppression: catalog === "error" ? "fallback" : "loading",
-        });
+        this.setNoiseStatus(catalog === "error" ? "fallback" : "loading");
       return;
     }
     await microphone.setSuppression(
@@ -715,12 +745,54 @@ export class Call {
       pluginSelection(this.client),
     );
   }
-  retryNoiseProcessing(): Promise<void> {
+  private setNoiseStatus(status: NoiseStatus) {
+    const now = performance.now();
+    if (status === "active") {
+      this.noiseActiveSince ??= now;
+    } else if (this.noiseActiveSince !== undefined) {
+      // A worker that starts and immediately crashes is still the same failure.
+      if (now - this.noiseActiveSince >= 20_000) this.noiseRetries = 0;
+      this.noiseActiveSince = undefined;
+    }
+    const enabled = getPreferences().noiseSuppression;
+    if (!enabled) this.noiseRetries = 0;
+    const retry = enabled && status === "fallback" && this.noiseRetries < 3;
+    if (!retry) {
+      clearTimeout(this.noiseRetry);
+      this.noiseRetry = undefined;
+    } else if (this.noiseRetry === undefined) {
+      const timer = setTimeout(
+        async () => {
+          await this.preparing;
+          if (this.ended || this.noiseRetry !== timer) return;
+          this.noiseRetry = undefined;
+          if (
+            this.snapshot.noiseSuppression !== "fallback" ||
+            !getPreferences().noiseSuppression
+          )
+            return;
+          this.noiseRetries++;
+          await this.prepareNoiseProcessing();
+        },
+        250 * 2 ** this.noiseRetries,
+      );
+      this.noiseRetry = timer;
+    }
+    this.change({
+      noiseSuppression: status,
+      quietNoiseRecovery:
+        retry || (status !== "fallback" && this.noiseRetries > 0),
+    });
+  }
+  retryNoiseProcessing() {
+    this.noiseRetries = 0;
+    return this.prepareNoiseProcessing();
+  }
+  private prepareNoiseProcessing(): Promise<void> {
     if (this.ended) return Promise.resolve();
     if (this.preparing) return this.preparing;
     const task = (async () => {
-      if (getPreferences().noiseSuppression)
-        this.change({ noiseSuppression: "loading" });
+      if (getPreferences().noiseSuppression) this.setNoiseStatus("loading");
       try {
         await ensureAudioPlugins(this.client);
         if (this.ended) return;
@@ -728,11 +800,9 @@ export class Call {
         await this.refreshProcessing();
       } catch {
         if (!this.ended)
-          this.change({
-            noiseSuppression: getPreferences().noiseSuppression
-              ? "fallback"
-              : "off",
-          });
+          this.setNoiseStatus(
+            getPreferences().noiseSuppression ? "fallback" : "off",
+          );
       }
     })();
     this.preparing = task;
@@ -1426,6 +1496,7 @@ export class Call {
     this.offSpeaking = undefined;
     this.microphoneGeneration++;
     clearTimeout(this.microphoneRetry);
+    clearTimeout(this.noiseRetry);
     this.microphoneAbort?.abort();
     this.offDeviceChange?.();
     for (const microphone of this.microphones) microphone.close();

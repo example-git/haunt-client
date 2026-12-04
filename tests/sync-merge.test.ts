@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { merge, SyncConflict } from "../packages/browser/src/sync/engine";
+import { portablePreferences } from "../packages/browser/src/sync/device-preferences";
 describe("sync merge", () => {
   it("merges edits to separate settings inside a stored preference", () => {
     const key = "preference:chatxo-client-preferences-v1";
@@ -191,4 +192,31 @@ describe("sync merge", () => {
       ),
     ).toEqual({ value: { b: 2, a: 1 } });
   });
+});
+
+it("keeps hardware local across old snapshots and syncs server plugin tuning", () => {
+  const portable = {
+    theme: "dark",
+    desktopPopups: true,
+    audioPlugins: { one: { selected: "rnnoise" } },
+  };
+  const legacy = JSON.stringify({
+    ...portable,
+    microphone: "other",
+    cameraModes: { remote: {} },
+    noiseGate: true,
+  });
+  expect(JSON.parse(portablePreferences(legacy))).toEqual(portable);
+  expect(
+    JSON.parse(
+      portablePreferences(
+        legacy,
+        JSON.stringify({
+          microphone: "mine",
+          noiseGate: false,
+          theme: "light",
+        }),
+      ),
+    ),
+  ).toEqual({ ...portable, microphone: "mine", noiseGate: false });
 });

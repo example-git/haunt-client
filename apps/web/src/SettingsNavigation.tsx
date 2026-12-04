@@ -1,4 +1,13 @@
-import { useId, useState } from "react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Modal } from "./Modal";
+import { usePhoneLayout } from "./mobile-web";
 import {
   ArchiveRestore,
   AudioLines,
@@ -68,19 +77,117 @@ const systemPages = new Set([
   "server-extensions",
 ]);
 
-export function SettingsNavigation({
-  items,
-  selected,
-  onSelect,
-  scope,
-  kind = "account",
-}: {
+type NavigationProps = {
   items: ReadonlyArray<readonly [string, string]>;
   selected?: string;
   onSelect: (id: string) => void;
   scope: string;
   kind?: "account" | "device" | "server";
+};
+
+export function SettingsDialog({
+  title,
+  onClose,
+  initialSection,
+  children,
+  className,
+  kind,
+  ...nav
+}: Omit<NavigationProps, "kind"> & {
+  kind?: NavigationProps["kind"] | "channel";
+  title: string;
+  onClose: () => void;
+  initialSection?: string;
+  children: ReactNode;
+  className?: string;
 }) {
+  const phone = usePhoneLayout();
+  const [detail, setDetail] = useState(!!initialSection);
+  const layout = useRef<HTMLDivElement>(null);
+  const moveFocus = useRef(false);
+  const channel = kind === "channel";
+  const singleChannelPage = channel && nav.items.length <= 1;
+  const detailVisible = detail || singleChannelPage;
+  const showDetail = phone && detailVisible;
+  const backToIndex = useCallback(() => {
+    moveFocus.current = true;
+    setDetail(false);
+  }, []);
+  useLayoutEffect(() => {
+    if (!phone || !moveFocus.current) return;
+    moveFocus.current = false;
+    const content = layout.current?.querySelector(".settings-content");
+    if (detail && content) content.scrollTop = 0;
+    const target = detail
+      ? layout.current?.querySelector("h2")
+      : (layout.current?.querySelector<HTMLElement>(
+          'nav button[aria-current="page"]',
+        ) ??
+        layout.current?.querySelector<HTMLElement>(".settings-group-toggle"));
+    target?.focus({ preventScroll: true });
+  }, [phone, detail]);
+  const sectionTitle = nav.items.find(([id]) => id === nav.selected)?.[1];
+  const select = (id: string) => {
+    nav.onSelect(id);
+    moveFocus.current = phone;
+    setDetail(true);
+  };
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      onBack={
+        showDetail ? (singleChannelPage ? onClose : backToIndex) : undefined
+      }
+      backLabel={singleChannelPage ? "Back" : "Back to settings"}
+      className={channel ? "channel-settings-dialog" : undefined}
+      wide
+      settings
+    >
+      <div
+        ref={layout}
+        className={`settings-layout ${channel ? "channel-settings-layout" : (className ?? "")}`}
+        data-phone-view={detailVisible ? "detail" : "index"}
+      >
+        {channel ? (
+          nav.items.length > 1 && (
+            <nav
+              className="channel-settings-tabs"
+              aria-label="Channel settings sections"
+            >
+              {nav.items.map(([id, label]) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-current={id === nav.selected ? "page" : undefined}
+                  onClick={() => select(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )
+        ) : (
+          <SettingsNavigation {...nav} kind={kind} onSelect={select} />
+        )}
+        {showDetail && (
+          <h2 className="settings-section-title" tabIndex={-1}>
+            {singleChannelPage ? title : (sectionTitle ?? title)}
+          </h2>
+        )}
+        {children}
+      </div>
+    </Modal>
+  );
+}
+
+function SettingsNavigation({
+  items,
+  selected,
+  onSelect,
+  scope,
+  kind = "account",
+}: NavigationProps) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});

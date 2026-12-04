@@ -176,13 +176,18 @@ export function CallPluginNotice({ call }: { call: Call }) {
     setDismissed(false);
     if (state.noiseSuppression === "active") {
       if (!getPreferences().noiseSuppressionNoticeShown) {
-        setReadyNotice(true);
+        setReadyNotice(!state.quietNoiseRecovery);
         setPreferences({ noiseSuppressionNoticeShown: true });
       }
     } else {
       setReadyNotice(false);
     }
-  }, [call, state.noiseSuppression]);
+  }, [
+    call,
+    state.noiseSuppression,
+    state.quietNoiseRecovery,
+    state.microphoneRecoveryError,
+  ]);
   useEffect(() => {
     if (!readyNotice) return;
     const timer = setTimeout(() => setReadyNotice(false), 8000);
@@ -194,7 +199,11 @@ export function CallPluginNotice({ call }: { call: Call }) {
   if (
     state.status === "ended" ||
     dismissed ||
-    (state.noiseSuppression !== "fallback" && !showLoading && !readyNotice)
+    (!state.microphoneRecoveryError &&
+      (state.quietNoiseRecovery ||
+        (state.noiseSuppression !== "fallback" &&
+          !showLoading &&
+          !readyNotice)))
   )
     return null;
   return (
@@ -205,11 +214,13 @@ export function CallPluginNotice({ call }: { call: Call }) {
     >
       <div className="toast-heading">
         <strong role="status">
-          {loading
-            ? "Preparing noise suppression"
-            : state.noiseSuppression === "fallback"
-              ? "Noise suppression unavailable"
-              : "Noise suppression enabled"}
+          {state.microphoneRecoveryError
+            ? "Microphone could not reconnect"
+            : loading
+              ? "Preparing noise suppression"
+              : state.noiseSuppression === "fallback"
+                ? "Noise suppression unavailable"
+                : "Noise suppression enabled"}
         </strong>
         <button
           className="icon"
@@ -219,7 +230,17 @@ export function CallPluginNotice({ call }: { call: Call }) {
           <X size={16} />
         </button>
       </div>
-      {loading || state.noiseSuppression === "fallback" ? (
+      {state.microphoneRecoveryError ? (
+        <>
+          <p>{state.microphoneRecoveryError}</p>
+          <button
+            className="secondary"
+            onClick={() => void call.retryMicrophone()}
+          >
+            Retry microphone
+          </button>
+        </>
+      ) : loading || state.noiseSuppression === "fallback" ? (
         <>
           <p>
             Your microphone is using unfiltered audio. Noise suppression will
