@@ -297,9 +297,12 @@ try {
     bounds.x + bounds.width / 2,
     bounds.y + bounds.height / 2,
   );
-  for (let step = 0; step < 40; step++) {
+  // Cached embeds vary with the measured heights. Cross the prepared region so
+  // the frame assertions include scrolling while new metadata is arriving.
+  for (let step = 0; step < 100; step++) {
     await page.mouse.wheel(0, -110);
     await settle();
+    if (step >= 39 && requested.size > requestsBeforeWheel) break;
   }
   await expect(page.locator(".embed-loading")).toHaveCount(0);
   const wheel = await page.evaluate(() => {

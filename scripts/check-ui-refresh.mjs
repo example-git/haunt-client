@@ -94,17 +94,21 @@ export async function checkUIRefresh(browser, fixtures) {
     );
   };
   const appearance = async (page) => {
-    if (
-      !(await page
-        .getByRole("button", { name: "Account settings", exact: true })
-        .isVisible())
-    )
-      await page
-        .getByRole("button", { name: "Show channels", exact: true })
-        .click();
-    await page
-      .getByRole("button", { name: "Account settings", exact: true })
-      .click();
+    const account = page.getByRole("button", {
+      name: "Account settings",
+      exact: true,
+    });
+    if (page.viewportSize().width <= 720) {
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-drawer-layout",
+        "",
+      );
+      if (!(await account.isVisible()))
+        await page
+          .getByRole("button", { name: "Show channels", exact: true })
+          .click();
+    }
+    await account.click();
     if (
       !(await page
         .getByRole("button", { name: "Appearance", exact: true })
