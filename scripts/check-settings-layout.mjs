@@ -89,7 +89,9 @@ export async function checkSettingsLayout(page, label) {
     name: "Back to settings",
     exact: true,
   });
-  if (await back.isVisible()) await back.click();
+  // The selected speech page becomes a full-screen detail after the resize.
+  // Wait for React to switch layouts before navigating back to the index.
+  await back.click();
   await expect(nav).toBeVisible();
   await expect(content).toBeHidden();
   assert.deepEqual(await dialog.boundingBox(), {
